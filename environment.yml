@@ -2,9 +2,11 @@ name: cz-control
 
 channels:
   - conda-forge
+  - nodefaults
 
 dependencies:
   - python=3.12
+  - "tk>=8.6,<9"
   - numpy
   - scipy
   - pyserial
@@ -15,7 +17,7 @@ dependencies:
   - "periodictable>=2.1,<3"
   - "reportlab>=4.2,<5"
   - "tzlocal>=5.2,<6"
-  - "tzdata>=2025.1"
+  - "python-tzdata>=2025.1"
   - zeroconf
   - pyyaml
   - pytest
