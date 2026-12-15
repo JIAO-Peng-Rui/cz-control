@@ -45,9 +45,32 @@ def target_preview(value, maximum=100) -> str:
         return str(error)
 
 
+def cooling_review_action(sample):
+    if sample.operating_state.name != "OFF" or sample.switching_on:
+        return "OFF unconfirmed. Check the generator panel."
+    if sample.setpoint_percent != 0:
+        return "Use Output OFF to zero the setpoint."
+    return "After verifying cooling, use Enable output at zero."
+
+
+def generator_interlock_message(sample):
+    """Explain a blocked request from this reading, keeping the original trip on record."""
+    if sample.fault_count or sample.fault_number:
+        code = f"{sample.fault_function}{sample.fault_number:02d}"
+        if not sample.fault_count:
+            return f"Conflicting generator readings (fault count 0, code {code}). Check the panel. Ramp blocked."
+        cause = " · check power supply cooling flow" if code == "51950" else ""
+        return f"Generator reports fault {code}{cause}. Ramp blocked."
+    if sample.cooling_review_pending:
+        return f"No current fault reported. Previous 51950 requires review. {cooling_review_action(sample)}"
+    return sample.output_interlock
+
+
 def cooling_trip_message(data):
     """Render the saved pre-trip sample without restoring any inputs."""
-    header = "51950 · Check power supply cooling flow."
+    count = data["fault"].count
+    header = (f"51950 · Generator fault count {count}. Check power supply cooling flow."
+              if count else "51950 · Conflicting readings (fault count 0). Verify cooling and the panel.")
     previous = data["previous"]
     if previous is None:
         return f"{header} No recent healthy UDC sample."
@@ -67,6 +90,8 @@ def generator_summary(last, state, now, *, configured, display_failed=False):
     if not configured:
         return "Generator · disconnected", MUTED, False
     if state is not None and state.kind == "cooling_trip":
+        if not state.payload["fault"].count:
+            return "Generator · CHECK 51950", RED, False
         return "Generator · COOLING 51950", RED, False
     if last is None:
         if state is not None and state.kind == "error":
@@ -80,7 +105,9 @@ def generator_summary(last, state, now, *, configured, display_failed=False):
         return "Generator · display error", RED, False
     if sample.fault_count or sample.fault_number:
         status = f"FAULT {sample.fault_function}{sample.fault_number:02d}"
-        if (sample.fault_function, sample.fault_number) == (519, 50):
+        if not sample.fault_count:
+            status = f"CHECK {sample.fault_function}{sample.fault_number:02d}"
+        elif (sample.fault_function, sample.fault_number) == (519, 50):
             status = "COOLING 51950"
     elif sample.cooling_review_required:
         status = "REVIEW 51950"

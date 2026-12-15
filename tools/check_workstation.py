@@ -15,6 +15,18 @@ import psutil
 
 from cz_control.gui import cli
 from cz_control.gui.backend import SessionBackend
+from cz_control.gui.window_layout import windows_desktop
+
+
+def check_windows_clearance(app):
+    """Measure the mapped client, including any title/menu offset Windows applied."""
+    desktop = windows_desktop(app.winfo_screenwidth(), app.winfo_screenheight())
+    bottom = app.winfo_rooty() + app.winfo_height()
+    clearance = desktop.top + desktop.height - bottom
+    print(f"Windows work area {desktop.width}x{desktop.height}, "
+          f"space below window content {clearance} px")
+    if clearance < 0:
+        raise RuntimeError("The bottom of the dashboard extends beyond the Windows work area.")
 
 
 def simulated_workers(session):
@@ -83,6 +95,8 @@ def exercise_dashboard(session, settings, workers, seconds):
             raise RuntimeError("The window did not fit the screen.")
         if longest > 1:
             raise RuntimeError("The interface went more than one second without responding.")
+        if sys.platform == "win32":
+            check_windows_clearance(app)
     finally:
         app.destroy()
 

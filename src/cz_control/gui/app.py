@@ -46,7 +46,8 @@ from .materials_workspace import MaterialsWorkspace
 from .growth_workspace import GrowthWorkspace
 from .backend import SessionBackend, StatusMailbox
 from .rotation_widgets import RotationIndicator
-from .generator_controls import cooling_trip_message, percent_target
+from .generator_controls import (cooling_review_action, cooling_trip_message,
+                                 generator_interlock_message, percent_target)
 from .recording_view import RecordingHistory
 from .growth_display import GrowthDashboard
 from .theme import (
@@ -2163,6 +2164,7 @@ class ControlDashboard(tk.Tk):
         self._session_connection_settings = settings
         self.maximum_power_percent = settings.maximum_power
         self._last_generator_interlock = ""
+        self._last_cooling_review = False
         self._last_generator_advisories = (False,False)
         self.controls_enabled = self.simulation or settings.allow_controls
         self.workers = workers
@@ -2299,6 +2301,9 @@ class ControlDashboard(tk.Tk):
             self._session_switch_failed(event.payload)
         elif event.kind == "cooling_trip":
             self._log(cooling_trip_message(event.payload), error=True)
+            self._refresh_generator_header()
+        elif event.kind == "command_blocked":
+            self._log(f"Generator · {event.payload['label']} blocked. {event.payload['reason']}", error=True)
             self._refresh_generator_header()
         elif event.kind == "recording_fault":
             self._log(f"RECORDING FAULT: {event.payload}. Acquisition continues; recording is incomplete.",error=True)
@@ -2559,7 +2564,9 @@ class ControlDashboard(tk.Tk):
                 if working is not None:self._power_setpoint.append(elapsed, float(working))
             self._redraw_process_chart()
             fault_code = f"{snapshot.fault_function}{snapshot.fault_number:02d}"
-            if snapshot.fault_count or snapshot.fault_number:
+            if snapshot.fault_number and not snapshot.fault_count:
+                self._set_status("generator", f"CHECK {fault_code}", RED)
+            elif snapshot.fault_count or snapshot.fault_number:
                 self._set_status("generator", f"FAULT {fault_code}", RED)
             elif snapshot.output_interlock:
                 self._set_status("generator", "REVIEW REQUIRED", AMBER)
@@ -2567,11 +2574,10 @@ class ControlDashboard(tk.Tk):
                 self._set_status("generator", "LOAD WARNING" if snapshot.load_warning else "AT LIMIT", AMBER)
             if hasattr(self, "generator_safety_note"):
                 self.generator_safety_note.set(
-                    "51950 · Verify power supply cooling flow. See session log."
-                    if fault_code == "51950" or (snapshot.cooling_review_required
-                        and not snapshot.fault_count and not snapshot.fault_number) else
-                    f"Fault {fault_code}: output inhibited; review the generator panel. No automatic restart."
+                    generator_interlock_message(snapshot)
                     if snapshot.fault_count or snapshot.fault_number else
+                    f"Previous 51950 · {cooling_review_action(snapshot)}"
+                    if snapshot.cooling_review_pending else
                     "Output interrupted: review the session log, return setpoint to zero, then explicitly enable."
                     if snapshot.output_interlock else
                     snapshot.load_warning or snapshot.control_note or
@@ -2586,10 +2592,15 @@ class ControlDashboard(tk.Tk):
                     if active[index] and not previous[index]:self._log(f"{label}: {text}")
                     elif previous[index] and not active[index]:self._log(f"{label} cleared")
                 self._last_generator_advisories=active
-            reason = snapshot.output_interlock
-            if reason and reason != getattr(self, "_last_generator_interlock", ""):
-                self._log(reason, error=True)
-            self._last_generator_interlock = reason
+            # Keep the original stop result (including any unconfirmed OFF)
+            # separate from the current fault and log only transitions.
+            interlock = snapshot.output_interlock
+            if interlock and interlock != getattr(self, "_last_generator_interlock", ""):
+                self._log(f"Output interlock recorded · {interlock}", error=True)
+            self._last_generator_interlock = interlock
+            if snapshot.cooling_review_pending and not getattr(self, "_last_cooling_review", False):
+                self._log(generator_interlock_message(snapshot), error=True)
+            self._last_cooling_review = snapshot.cooling_review_pending
         elif isinstance(snapshot, BalanceSnapshot):
             self.balance_metric.set(f"{snapshot.value} {snapshot.unit}")
             self.balance_detail.set("Stable" if snapshot.stable else "Changing")
@@ -2831,19 +2842,31 @@ class ControlDashboard(tk.Tk):
                          parameters={"reference_policy":"five seconds stable I/U; explicit operator reset"})
 
     def _enable_generator_output(self) -> None:
+        backend = self.events
+        last = backend.latest("generator") if isinstance(backend, SessionBackend) else None
+        sample = last.payload if last is not None else None
+        reviewed_trip = sample.cooling_trip_id if sample and sample.cooling_review_pending else None
+        review = ("Previous 51950 · Power supply cooling flow.\n"
+                  "Confirm that the cause has been resolved and cooling flow has been verified. "
+                  "The previous ramp will stay cancelled.\n\n" if reviewed_trip is not None else "")
         if not self._confirm_physical(
-            "Enable generator power output at ZERO setpoint? Cooling must be verified and faults resolved. "
+            review + "Enable generator power output at ZERO setpoint? Cooling must be verified and faults resolved. "
             "This will select UDC only while output is OFF and the nominal setpoint is zero. RS232 control and RS232 setpoint source must be selected. "
             "After enabling, use Start ramp to increase power."):
             return
-        backend = self.events
         def act(runtime):
             if (self.events is not backend or self._switching_session or self._closing or self._growth_locked
                     or "generator" not in self.writable_devices or not self.simulation and not self.controls_enabled
                     or isinstance(backend, SessionBackend) and backend.regulation_active):
                 raise ValueError("Generator control ownership changed; output enable cancelled")
+            # A trip during the dialog or in the queue needs its own review.
+            if runtime.cooling_trip_id != (sample.cooling_trip_id if sample else 0):
+                raise ValueError("New cooling fault since confirmation. Enable cancelled. Check the generator.")
+            if sample and sample.cooling_review_required and reviewed_trip is None:
+                raise ValueError("Cooling fault was active at confirmation. Verify cooling and review again.")
             return runtime.enable_output()
-        self._submit("generator", "enable output", act, parameters={"zero_setpoint_required":True})
+        self._submit("generator", "enable output", act,
+                     parameters={"zero_setpoint_required":True, "reviewed_cooling_trip":reviewed_trip})
 
     def _disable_generator_output(self) -> None:
         self._submit("generator", "output off", lambda runtime: runtime.disable_output(),

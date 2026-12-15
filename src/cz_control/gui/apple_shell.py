@@ -13,7 +13,7 @@ from .app import ControlDashboard, DualAxisTrendChart
 from .growth_display import GrowthDashboard
 from .growth_workspace import GrowthWorkspace
 from .materials_workspace import MaterialsWorkspace
-from .window_layout import manual_layout, startup_layout
+from .window_layout import manual_layout, startup_layout, windows_desktop
 from .theme import BG, BORDER, MUTED, PANEL, TEAL, TEXT, RED
 from .typography import BODY_FONT, HEADING_FONT, SMALL_BOLD_FONT, SMALL_FONT
 
@@ -88,8 +88,10 @@ class AppleControlDashboard(ControlDashboard):
 
     def _build_window(self):
         maximum_width, maximum_height = self.maxsize()
-        self._layout = startup_layout(self.winfo_screenwidth(), self.winfo_screenheight(),
-                                      maximum_width=maximum_width, maximum_height=maximum_height)
+        width, height = self.winfo_screenwidth(), self.winfo_screenheight()
+        desktop = windows_desktop(width, height) if sys.platform == "win32" else None
+        self._layout = startup_layout(width, height, maximum_width=maximum_width,
+                                      maximum_height=maximum_height, windows=desktop)
         # Replace the main edition's minimum before requesting a smaller,
         # display-specific layout; otherwise Tk silently clamps it to 1240×780.
         self.minsize(1, 1)

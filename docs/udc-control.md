@@ -128,6 +128,10 @@ On the first observation of each 51950 episode, the worker cancels feedback and 
 
 The shared header flags the fault or required review. Previous settings in the session log are for comparison only. Recovered communications or disappearing fault codes do not authorize a reset, output enable or replay. Resolve the cause and verify cooling under the approved equipment procedure before an operator considers a new start at zero. Read-only sessions never write to the generator.
 
+* **COOLING 51950** means the generator reports the power supply cooling fault. A zero fault count with a nonzero fault code shows **CHECK** and keeps the interlock in effect.
+* **REVIEW 51950** means the latest valid reading reports no current fault, but an earlier trip still requires review. A rejected **Start ramp** in this state records a `command_blocked` event and preserves the fresh reading. The original trip remains in the session record.
+* After the cause is resolved and cooling is independently verified, follow the approved panel reset procedure (manual p. 113). Confirm output is off. If the stored request is nonzero, **Output OFF** requests zero. Once OFF and zero are confirmed and the panel is clear, **Enable output…** asks for an attended confirmation. A new cooling trip invalidates an earlier confirmation. A new ramp requires a separate request.
+
 The core ramp, feedback, limits, warning persistence, read-only behaviour, serial
 scales, fault recovery, recording and workspace-independent ownership are covered
 by automated tests. Physical stability and actual thermal response remain untested.

@@ -1,7 +1,7 @@
 """Startup geometry is deterministic, display-aware and does not clip the window."""
 
 import pytest
-from cz_control.gui.window_layout import startup_layout
+from cz_control.gui.window_layout import WindowsDesktop, startup_layout, windows_desktop
 
 
 @pytest.mark.parametrize('width,height', [(1280,800),(1366,768),(1440,900),(1512,982),
@@ -29,6 +29,47 @@ def test_macos_usable_desktop_is_smaller_than_its_full_screen():
     layout=startup_layout(1728,1117,maximum_width=1728,maximum_height=993)
     assert layout.height==969
     assert layout.width==1600
+
+
+@pytest.mark.parametrize("width,height,desktop", [
+    (1920, 1080, WindowsDesktop(0, 0, 1920, 1032, 64)),
+    (1920, 1080, WindowsDesktop(0, 48, 1920, 1032, 76)),
+    (1366, 768, WindowsDesktop(0, 0, 1366, 728, 64)),
+    (1536, 864, WindowsDesktop(80, 0, 1456, 864, 80)),
+    (2560, 1440, WindowsDesktop(0, 0, 2560, 1344, 108)),
+])
+def test_windows_whole_frame_clears_work_area_edges(width, height, desktop):
+    layout = startup_layout(width, height, windows=desktop)
+    assert layout.x >= desktop.left + 24 and layout.y >= desktop.top + 16
+    assert layout.x + layout.width <= desktop.left + desktop.width - 24
+    assert layout.y + layout.height + desktop.decorations <= desktop.top + desktop.height - 16
+    if height == 1080:
+        assert layout.height < startup_layout(width, height).height
+        assert layout.sidebar and not layout.compact
+
+
+def test_win32_work_area_is_converted_to_tk_coordinates(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+
+    def monitor(window, flag):
+        assert window is None and flag == 1
+        return 2**40
+
+    def info(handle, pointer):
+        assert handle == 2**40 and pointer._obj.size == ctypes.sizeof(pointer._obj)
+        pointer._obj.monitor.right = 2880
+        pointer._obj.monitor.bottom = 1620
+        pointer._obj.work.right = 2880
+        pointer._obj.work.bottom = 1548
+        return True
+
+    user = SimpleNamespace(MonitorFromWindow=monitor, GetMonitorInfoW=info,
+                           GetSystemMetrics={4: 48, 15: 30, 33: 10, 92: 5}.__getitem__)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user), raising=False)
+    assert windows_desktop(1920, 1080) == WindowsDesktop(0, 0, 1920, 1032, 72)
+    user.GetMonitorInfoW = lambda *args: False
+    assert windows_desktop(1920, 1080) == WindowsDesktop(0, 0, 1920, 1032, 64)
 
 
 def test_window_is_not_frozen_at_tk_placeholder_before_selected_geometry_is_realized():

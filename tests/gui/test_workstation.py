@@ -14,6 +14,18 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
+def test_workstation_check_measures_the_mapped_content_above_taskbar(monkeypatch, capsys):
+    desktop = SimpleNamespace(top=0, width=1920, height=1032)
+    monkeypatch.setattr(check, "windows_desktop", lambda w, h: desktop)
+    app = SimpleNamespace(winfo_screenwidth=lambda: 1920, winfo_screenheight=lambda: 1080,
+                          winfo_rooty=lambda: 76, winfo_height=lambda: 936)
+    check.check_windows_clearance(app)
+    assert "space below window content 20 px" in capsys.readouterr().out
+    app.winfo_height = lambda: 992
+    with pytest.raises(RuntimeError, match="Windows work area"):
+        check.check_windows_clearance(app)
+
+
 def test_check_ignores_saved_ports_and_cannot_build_real_devices(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Workstation check tried to use a physical connection or setting")

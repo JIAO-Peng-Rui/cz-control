@@ -10,7 +10,8 @@ from decimal import Decimal, ROUND_FLOOR
 from statistics import median
 
 from cz_control.devices.generator import OperatingState, RegulationMode
-from .runtime import DeviceEvent, GeneratorRuntime, GeneratorSnapshot
+from .generator_controls import generator_interlock_message
+from .runtime import DeviceEvent, GeneratorReviewRequired, GeneratorRuntime, GeneratorSnapshot
 
 D = Decimal
 
@@ -89,6 +90,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         self._last_received = None
         self._ramping = False
         self._cooling_active = self._cooling_review = False
+        self.cooling_trip_id = 0
 
     def enable_output(self):
         # A duplicate click is a rejected request, not a failed ON transition.
@@ -149,10 +151,14 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         """React before a subsequent feedback read can time out or hide a trip."""
         cooling = (faults.function_number, faults.fault_number) == (519, 50)
         first = cooling and not self._cooling_active
+        if first:
+            self.cooling_trip_id += 1
         self._cooling_active = cooling
         if not (faults.count or faults.fault_number):
             return
         reason = f"Generator fault {faults.function_number}/{faults.fault_number:02d}"
+        if not faults.count:
+            reason = f"Conflicting generator readings (fault count 0, code {faults.function_number}{faults.fault_number:02d})"
         if cooling:
             self._cooling_review = True
             reason += " (power supply cooling flow)"
@@ -202,15 +208,21 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         except Exception as error:
             self._trip(f"Generator feedback / ramp failed: {error}")
             raise
-        if snapshot.selected_mode is not RegulationMode.UDC:
-            raise ValueError("Select UDC using explicit Enable output before a power ramp")
-        if target == 0 and snapshot.operating_state is OperatingState.OFF:
+        if (target == 0 and snapshot.operating_state is OperatingState.OFF
+                and snapshot.selected_mode is RegulationMode.UDC):
             self.generator.set_voltage_setpoint_percent(0)
             self._working = self._target = D(0)
             self._active = self._ramping = False
             return target
         if self.output_interlock:
-            raise ValueError(self.output_interlock)
+            # The latched reason describes the first trip, which may have
+            # cleared or been followed by a different fault since then.
+            reason = generator_interlock_message(snapshot)
+            if snapshot.cooling_review_pending:
+                raise GeneratorReviewRequired(reason)
+            raise ValueError(reason)
+        if snapshot.selected_mode is not RegulationMode.UDC:
+            raise ValueError("Select UDC using explicit Enable output before a power ramp")
         if snapshot.operating_state is not OperatingState.ON or not snapshot.switching_on:
             raise ValueError("Enable output at zero before starting the UDC power ramp")
         if not snapshot.ready or snapshot.remote_label not in {"RS232", "RS485"}:
@@ -334,6 +346,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             load_change_percent=self.load.change,load_warning=self.load.warning,control_note=note,
             voltage_acquired_at=voltage.received_at,current_acquired_at=current.received_at,
             pdc_acquired_at=pdc.received_at,nominal_acquired_at=nominal.received_at,
-            power_basis="U_percent*I_percent/100", cooling_review_required=self._cooling_review)
+            power_basis="U_percent*I_percent/100", cooling_review_required=self._cooling_review,
+            cooling_trip_id=self.cooling_trip_id)
         self._last_snapshot,self._last_received = snapshot,now
         return snapshot

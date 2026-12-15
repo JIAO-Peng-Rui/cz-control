@@ -20,6 +20,10 @@ from .step_insertion import StepProgress, TranslationRuntime
 T = TypeVar("T")
 
 
+class GeneratorReviewRequired(ValueError):
+    """A ramp was refused after a successful read of a cleared generator."""
+
+
 @dataclass(frozen=True, slots=True)
 class DeviceEvent:
     device: str
@@ -64,6 +68,11 @@ class GeneratorSnapshot:
     nominal_acquired_at: datetime | None = None
     power_basis: str = "PDC"
     cooling_review_required: bool = False
+    cooling_trip_id: int = 0
+
+    @property
+    def cooling_review_pending(self) -> bool:
+        return self.cooling_review_required and not (self.fault_count or self.fault_number)
 
     @property
     def actual_control_power_percent(self) -> Decimal | None:
@@ -248,6 +257,11 @@ class DeviceWorker(Generic[T]):
                         self._cancel_pending()
                     try:
                         result = action(self.device)
+                    except GeneratorReviewRequired as error:
+                        # The command's fresh reading still describes the device.
+                        # An "error" would discard it and mark the generator stale.
+                        self.events.put(DeviceEvent.now(self.name, "command_blocked",
+                            {"label": label, "request_id": request_id, "reason": str(error)}))
                     except Exception as error:
                         if label in {"tare", "set reference zero"}:
                             self.events.put(DeviceEvent.now(self.name, "reference_failed",

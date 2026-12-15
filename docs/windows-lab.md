@@ -57,6 +57,8 @@ python tools\create_windows_launcher.py --destination "CZ Control - Testing.lnk"
 
 ## Check the workstation from a source or version folder
 
+On Windows the fixed startup size uses the primary monitor's work area. It leaves space for the taskbar, title, menu and frame. The graphical check reports the space in pixels between the bottom of the displayed content and the bottom of the work area. A negative value indicates overlap. Keep the window on its startup monitor during the check.
+
 Run `python tools\check_workstation.py` in the activated environment before the first session and after an update. Leave the window alone for about 35 seconds. It opens the real dashboard with four simulated instruments, changes workspaces and closes automatically. It ignores saved ports, disables connection setup and removes its temporary recording. It sends no instrument commands.
 
 - Look for **PASS**, about 70 balance readings at 2 Hz, about 35 readings each from the generator, rotation and translation, a completed 30-second mass fit and zero rejected recording events. The console also shows the window size, longest interface delay, CPU time and current process memory.
