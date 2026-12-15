@@ -1,6 +1,6 @@
 # CZ Control on the Windows lab PC
 
-Use the **offline update ZIP** on a lab PC without a GitHub login. The private repository and the publishing credentials stay on the Mac. Automatic mass-based regulation on physical equipment is disabled in this preview. The simulation check does not qualify a version for physical operation.
+The lab PC can use the **offline update ZIP** or download the public **testing** branch without a GitHub login. Keep publishing credentials on the Mac. Automatic mass-based regulation on physical equipment is disabled in this preview. The simulation check does not qualify a version for physical operation.
 
 The target lab PC is a 64-bit Windows 11 desktop with an Intel Core i5-14500 and 16 GB of RAM. Use the x86-64 edition of Anaconda. The environment file selects Python 3.12, Tk 8.6 and the Python time-zone database for the calendar. No separate graphics card or GPU packages are required.
 
@@ -29,12 +29,14 @@ To reselect the previous installed version in the same environment, close the ap
 
 ## Publishing from the Mac
 
-The local post-commit hook on **testing** builds the ZIP from committed files and tries a normal push to the private repository. It does not stage edits or touch **main**. Check `CZ transfers/Windows/Sync status.txt` for the commit and upload result. If the Mac is offline or signed out, the ZIP is still available. After restoring access, run `python tools/publish_testing.py` from the Mac checkout. Reinstall the hook on a new development Mac with `python tools/publish_testing.py --install-hook`. The hook needs a Git sign-in for this repository. No GitHub credentials or lab records are packaged.
+Each local commit on **testing** builds the update ZIP on the Mac and triggers a normal push of that commit to GitHub. Saving an edit leaves it local. Review staged files before committing because the repository is public. The hook never stages files, changes **main** or uploads the ZIP.
 
-## Alternative for PCs with an approved GitHub login
+Check `CZ transfers/Windows/Sync status.txt` for the commit and upload result. If the push fails, the ZIP remains available. Once access is restored, run `python tools/publish_testing.py` from the Mac checkout on **testing** to retry. On a new development Mac, configure noninteractive push access for this repository over SSH or HTTPS, then run `python tools/publish_testing.py --install-hook`. Keep private keys outside the checkout.
 
-1. Use a Windows account with access to the private repository. On a shared computer, use individual approved access and keep your GitHub password and tokens out of files.
-2. In [GitHub Desktop](https://desktop.github.com/), choose **File → Clone repository**, select **cz-control** and choose a new, writable local folder. Keep the existing lab program in place. Under **Current branch**, select **testing**. Keep the folder in the same location across updates.
+## Alternative for PCs with Git installed
+
+1. Choose a writable parent folder and leave the existing lab program in place.
+2. From that folder run `git clone --branch testing https://github.com/JIAO-Peng-Rui/cz-control.git`. Alternatively, in [GitHub Desktop](https://desktop.github.com/), choose **File → Clone repository**, enter the repository URL and select **testing** under **Current branch**. Keep the checkout in the same location across updates.
 3. Open **Anaconda Prompt**. Use `cd /d "C:\path\to\cz-control"` with the actual folder from step 2. Check that `dir` lists both `launch.py` and `environment.yml`. Create the isolated environment once. The initial setup needs access to conda-forge.
 
 ```powershell
@@ -64,8 +66,8 @@ Run `python tools\check_workstation.py` in the activated environment before the 
 
 ## Update a Git checkout only
 
-1. Finish the current session and close CZ Control. Keep the current checkout unchanged throughout a run. Note the current commit in GitHub Desktop's **History** tab.
-2. In GitHub Desktop confirm **testing** is selected and there are no local edits. Click **Fetch origin**, then **Pull origin** if offered. If an unexpected conflict appears, leave the checkout alone until it is resolved.
+1. Finish the current session and close CZ Control. Keep the current checkout unchanged throughout a run. Note the current commit using `git rev-parse --short HEAD` or GitHub Desktop's **History** tab.
+2. Run `git status -sb` in the checkout. Confirm **testing** is selected and there are no local edits, then run `git pull --ff-only`. In GitHub Desktop, use **Fetch origin** and then **Pull origin** if offered. If an unexpected conflict appears, leave the checkout alone until it is resolved.
 3. Check the latest commit and any setup notes. For ordinary source updates, use the same test shortcut. Only update the environment when dependency requirements change. For an updated `environment.yml`, use the following command in the checkout.
 
 ```powershell

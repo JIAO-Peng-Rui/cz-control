@@ -88,18 +88,41 @@ def test_unmanaged_folder_is_never_overlaid(tmp_path, installer):
     assert file.read_bytes() == b"original"
 
 
-def test_updater_creates_only_local_package_if_push_fails(tmp_path, monkeypatch):
+@pytest.mark.parametrize("destination", [
+    "git@github.com:someone-else/cz-control.git",
+    "git@github.com:JIAO-Peng-Rui/other.git",
+    "https://github.com/JIAO-Peng-Rui/cz-control.git\ngit@github.com:JIAO-Peng-Rui/cz-control.git",
+])
+def test_publisher_rejects_other_or_multiple_push_urls(monkeypatch, destination):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    import publish_testing as publisher
+
+    def git(*args):
+        assert args == ("remote", "get-url", "--push", "--all", "origin")
+        return destination
+
+    monkeypatch.setattr(publisher, "git", git)
+    with pytest.raises(ValueError, match="Unexpected GitHub destination"):
+        publisher.checked_push_url()
+
+
+@pytest.mark.parametrize("destination", [
+    "https://github.com/JIAO-Peng-Rui/cz-control.git",
+    "git@github.com:JIAO-Peng-Rui/cz-control.git",
+])
+def test_testing_publisher_records_only_confirmed_pushes(tmp_path, monkeypatch, destination):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
     import publish_testing as publisher
     revision = "f" * 40
     commands = []
     def git(*args):
         return {"symbolic-ref": publisher.BRANCH, "rev-parse": revision,
-                "remote": publisher.ORIGIN}[args[0]]
+                "remote": destination}[args[0]]
     def push(command, **kwargs):
         commands.append(command)
         assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
-        raise OSError("offline")
+        if len(commands) == 1:
+            raise OSError("offline")
     monkeypatch.setattr(publisher, "git", git)
     monkeypatch.setattr(publisher, "build_package", lambda rev, dest: (dest / "package").write_text(rev))
     monkeypatch.setattr(publisher.subprocess, "run", push)
@@ -109,3 +132,8 @@ def test_updater_creates_only_local_package_if_push_fails(tmp_path, monkeypatch)
     assert "unconfirmed" in (tmp_path / "Sync status.txt").read_text()
     assert commands[0][-2:] == ["origin", revision + ":refs/heads/testing"]
     assert "--force" not in commands[0]
+    publisher.publish(tmp_path)
+    assert commands[1] == commands[0]
+    assert (tmp_path / "Sync status.txt").read_text() == (
+        f"{revision}\nPushed to {destination} (testing).\n"
+    )

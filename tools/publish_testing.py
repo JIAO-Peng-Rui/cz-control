@@ -14,12 +14,21 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ORIGIN = "https://github.com/JIAO-Peng-Rui/cz-control.git"
+SSH_ORIGIN = "git@github.com:JIAO-Peng-Rui/cz-control.git"
 BRANCH = "refs/heads/testing"
 PACKAGE = "CZ-Control-update.zip"
 
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def checked_push_url():
+    # Git pushes to every configured push URL. Require one exact destination.
+    url = git("remote", "get-url", "--push", "--all", "origin")
+    if url not in (ORIGIN, SSH_ORIGIN):
+        raise ValueError("Unexpected GitHub destination")
+    return url
 
 
 def build_package(revision, delivery):
@@ -58,8 +67,7 @@ def build_package(revision, delivery):
 
 
 def install_hook():
-    if git("remote", "get-url", "--push", "--all", "origin") != ORIGIN:
-        raise ValueError("Unexpected GitHub destination")
+    checked_push_url()
     hook = Path(git("rev-parse", "--git-path", "hooks/post-commit")).resolve()
     if hook.parent != Path(git("rev-parse", "--absolute-git-dir")) / "hooks":
         raise ValueError("This checkout already uses a custom hooks directory")
@@ -86,14 +94,13 @@ def publish(delivery, *, offline=False):
     status.write_text(f"{revision}\nLocal package ready. GitHub push unconfirmed.\n", encoding="utf-8")
     if offline:
         return
-    if git("remote", "get-url", "--push", "--all", "origin") != ORIGIN:
-        raise ValueError("Unexpected GitHub destination")
+    destination = checked_push_url()
     # No interactive sign-in from a hook, no forced update, no tags or other branches.
     subprocess.run(["git", "-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=10485760",
                     "push", "--no-follow-tags", "origin", f"{revision}:{BRANCH}"],
                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/usr/bin/false"},
                    check=True, timeout=60)
-    status.write_text(f"{revision}\nPushed to {ORIGIN} (testing).\n", encoding="utf-8")
+    status.write_text(f"{revision}\nPushed to {destination} (testing).\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
