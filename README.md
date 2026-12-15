@@ -1,3 +1,9 @@
+# CZ Control · Apple design
+
+**Windows lab PC** — [Set up the testing checkout and receive updates](docs/windows-lab.md).
+The shortcut opens the code from the same folder after each pull.
+Automatic mass-based regulation on physical equipment is disabled in this preview.
+
 ## Apple design UDC control update — 9 December 2026
 
 Only this removable edition uses the new desktop UDC power-feedback controller.
@@ -15,7 +21,7 @@ for the power basis, independent voltage/power ceilings, ramp behaviour, recordi
 and verification limits. Desktop targets are percentages again. The low-level
 PDC CLI remains available separately; its commands below describe that CLI.
 
-> **CZ apple design preview:** open `CZ apple design.app` in this folder.
+> On the original Mac, open the local `CZ apple design.app`. A fresh clone uses `python launch.py`.
 > Start with `START HERE.txt`. The original setup documentation follows below;
 > use the edition launcher (or `python launch.py`) to ensure you run this copy.
 > Design changes and verification: [Design review](docs/apple-design-review.md).
@@ -704,9 +710,9 @@ The default build goes into this project's `launchers` directory. Launch errors
 are written to `~/.config/cz-control/launcher.log`. This is a development launcher
 using the installed environment, not a bundled Python distribution.
 
-On Windows 11, copy the complete source folder, including `tools` and
-`src/cz_control/gui/assets`, and create/install the Windows Conda environment.
-From that activated environment and the transferred project folder run:
+On Windows 11, follow the [lab setup guide](docs/windows-lab.md) to create a
+separate testing shortcut. The following default command is for installations
+where you want to create or replace **CZ Control.lnk** on the Desktop.
 
 ```powershell
 python -m pip install -e .

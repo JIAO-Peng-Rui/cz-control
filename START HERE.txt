@@ -1,6 +1,12 @@
 CZ apple design — independent GUI preview
 
-OPEN: Double-click “CZ apple design.app” in this folder.
+WINDOWS TESTING
+Follow docs/windows-lab.md for the initial setup and GitHub Desktop updates.
+Keep this testing checkout separate from the current lab installation.
+Automatic mass-based growth regulation on equipment is disabled.
+
+OPEN on the original Mac by double-clicking “CZ apple design.app”.
+For a fresh clone use python launch.py in the project environment.
 Starts in simulation; automatic device detection is disabled for this edition.
 Use the visible Connections button only when you intentionally want to connect.
 Do not connect two copies of CZ Control to the same instruments at once.
