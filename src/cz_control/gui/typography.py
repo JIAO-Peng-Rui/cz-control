@@ -22,3 +22,23 @@ LEGEND_FONT = (MONO_FAMILY, 12, "bold")
 DIAL_FONT = (FAMILY, 17, "bold")
 RULER_FONT = (MONO_FAMILY, 14, "bold")
 EQUATION_FONT = (FAMILY, 20, "bold")
+
+
+def text_width(widget, text, font) -> int:
+    """Widest line of ``text`` in screen pixels for a Tk font description."""
+    from tkinter import font as tkfont
+    measured = tkfont.Font(root=widget, font=font)
+    return max((measured.measure(line) for line in str(text).split("\n")), default=0)
+
+
+def fitted_font(widget, text, font, width, *, minimum=10) -> tuple:
+    """Largest size from ``font`` down to ``minimum`` whose text fits ``width`` pixels.
+
+    Tk font sizes are points: one pixel each on macOS, about 1.33 at Windows'
+    standard 96 DPI. Fixed-width regions must therefore measure their labels
+    instead of assuming one platform's metrics.
+    """
+    family, size, *style = font
+    while size > minimum and text_width(widget, text, (family, size, *style)) > width:
+        size -= 1
+    return (family, size, *style)

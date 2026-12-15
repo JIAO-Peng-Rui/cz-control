@@ -14,7 +14,8 @@ from cz_control.growth_profiles import (
 )
 from .planning_help import show_planning_help
 from .theme import BORDER, MUTED, PANEL_2, PROFILE_STAGE_COLORS, RED, TEAL, TEXT
-from .typography import COMPACT_METRIC_FONT, ENTRY_FONT, HEADING_FONT, SMALL_BOLD_FONT, SMALL_FONT
+from .typography import (BUTTON_FONT, COMPACT_METRIC_FONT, ENTRY_FONT, HEADING_FONT, MONO_FONT,
+                         SMALL_BOLD_FONT, SMALL_FONT, text_width)
 from .weight_ruler import WeightRuler, CompactWeightRuler
 from .growth_demo import DemoGrowthRun, validate_trial_name
 from .growth_display import RoundStart
@@ -260,11 +261,18 @@ class GrowthWorkspace(ttk.Frame):
             table_parent.rowconfigure(0,weight=1)
         self.table=ttk.Treeview(table_parent,columns=("stage","diameter","length","hours","end","mass"),
             show="headings",height=4,selectmode="none")
-        for key,title,width in (("stage","Stage",130),("diameter","Ø start/end mm",130),
-                ("length","Length mm",90),("hours","Hours",90),
-                ("end","End h",90),("mass","Mass g",80)):
+        # Share the table's unchanged 610 px request in proportion to the
+        # measured text. Fixed pixel widths gave the stage names and the
+        # diameter heading too little room at Windows text sizes.
+        columns=(("stage","Stage","Tête / shoulder"),("diameter","Ø start/end mm","25.44 → 25.44"),
+                 ("length","Length mm","121.37"),("hours","Hours","1173.81"),
+                 ("end","End h","1173.81"),("mass","Mass g","1171.202"))
+        needed=[max(text_width(self,title,BUTTON_FONT)+22,text_width(self,sample,MONO_FONT)+14)
+                for _key,title,sample in columns]
+        for (key,title,_sample),width in zip(columns,needed):
             self.table.heading(key,text=title)
-            self.table.column(key,width=width,minwidth=75,stretch=True,anchor="w" if key=="stage" else "e")
+            self.table.column(key,width=round(width*610/sum(needed)),minwidth=75,stretch=True,
+                              anchor="w" if key=="stage" else "e")
         self.table.grid(row=0 if compact else 2,column=0,sticky="nsew" if compact else "ew",pady=(6,0))
         self.status=tk.StringVar()
         status=tk.Label(self,textvariable=self.status,background="white",foreground=MUTED,

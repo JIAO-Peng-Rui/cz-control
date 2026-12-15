@@ -15,7 +15,7 @@ from .growth_workspace import GrowthWorkspace
 from .materials_workspace import MaterialsWorkspace
 from .window_layout import manual_layout, startup_layout, windows_desktop
 from .theme import BG, BORDER, MUTED, PANEL, TEAL, TEXT, RED
-from .typography import BODY_FONT, HEADING_FONT, SMALL_BOLD_FONT, SMALL_FONT
+from .typography import BODY_FONT, HEADING_FONT, SMALL_BOLD_FONT, SMALL_FONT, fitted_font
 
 
 WORKSPACES = {
@@ -106,11 +106,16 @@ class AppleControlDashboard(ControlDashboard):
             self._sidebar.grid(row=0, column=0, sticky="ns")
         self._sidebar.grid_propagate(False)
         self._sidebar.columnconfigure(0, weight=1)
+        # The sidebar is a fixed 184 px. Its labels are measured so they stay
+        # on their intended lines at Windows text sizes as well as on a Mac.
+        self._sidebar_text = 184 - 2 * 16
         ttk.Label(self._sidebar, text="CZ", style="SidebarTitle.TLabel",
                   font=(BODY_FONT[0], 30, "bold"), foreground=TEAL).grid(row=0, column=0, sticky="w")
-        ttk.Label(self._sidebar, text="Growth Station", style="SidebarTitle.TLabel", wraplength=150).grid(
+        ttk.Label(self._sidebar, text="Growth Station", style="SidebarTitle.TLabel", wraplength=150,
+                  font=self._sidebar_font("Growth Station", (BODY_FONT[0], 18, "bold"), minimum=13)).grid(
             row=1, column=0, sticky="w", pady=(2, 4))
-        ttk.Label(self._sidebar, text="Apple design edition", style="Sidebar.TLabel", wraplength=150).grid(
+        ttk.Label(self._sidebar, text="Apple design edition", style="Sidebar.TLabel", wraplength=150,
+                  font=self._sidebar_font("Apple design edition", SMALL_FONT)).grid(
             row=2, column=0, sticky="w", pady=(0, 30))
         # Spend less height on empty margins before giving up a row of cards.
         # Windows has taller font metrics and an in-window menu bar.
@@ -215,6 +220,9 @@ class AppleControlDashboard(ControlDashboard):
             panel.grid(row=0, column=0, sticky="nsew")
         self._switch_workspace("setup")
 
+    def _sidebar_font(self, text, font, *, minimum=10):
+        return fitted_font(self, text, font, self._sidebar_text - 2, minimum=minimum)
+
     def _build_workspace_selector(self, parent):
         ttk.Label(self._sidebar, text="WORKSPACES", style="Sidebar.TLabel",
                   font=(BODY_FONT[0], 10, "bold")).grid(row=3, column=0, sticky="w", pady=(0, 8))
@@ -228,13 +236,19 @@ class AppleControlDashboard(ControlDashboard):
                 button.grid(row=0, column=row-4, padx=(0, 4))
             setattr(self, {"setup": "setup_workspace_button", "growth": "growth_workspace_button",
                            "materials": "materials_workspace_button"}[mode], button)
+        # A sidebar is a list: its rows share one leading edge. The compact
+        # header row keeps centred labels.
+        for name in ("Workspace.TButton", "WorkspaceActive.TButton"):
+            ttk.Style(self).configure(name, anchor="w" if self._sidebar_visible else "center")
         ttk.Separator(self._sidebar).grid(row=7, column=0, sticky="ew", pady=(24, 16))
-        ttk.Label(self._sidebar, text="Independent preview\nSeparate settings & logs",
-                  style="Sidebar.TLabel", justify="left", wraplength=150).grid(row=8, column=0, sticky="w")
+        note = "Independent preview\nSeparate settings & logs"
+        ttk.Label(self._sidebar, text=note, style="Sidebar.TLabel", justify="left", wraplength=150,
+                  font=self._sidebar_font(note, SMALL_FONT)).grid(row=8, column=0, sticky="w")
         self._sidebar.rowconfigure(9, weight=1)
-        ttk.Label(self._sidebar, text="⌘1  Setup\n⌘2  Growth\n⌘3  Material prep" if sys.platform == "darwin"
-                  else "Ctrl+1  Setup\nCtrl+2  Growth\nCtrl+3  Material prep",
-                  style="Sidebar.TLabel", justify="left", wraplength=150).grid(row=10, column=0, sticky="sw", pady=(18, 0))
+        keys = ("⌘1  Setup\n⌘2  Growth\n⌘3  Material prep" if sys.platform == "darwin"
+                else "Ctrl+1  Setup\nCtrl+2  Growth\nCtrl+3  Material prep")
+        ttk.Label(self._sidebar, text=keys, style="Sidebar.TLabel", justify="left", wraplength=150,
+                  font=self._sidebar_font(keys, SMALL_FONT)).grid(row=10, column=0, sticky="sw", pady=(18, 0))
 
     def _build_header(self, parent):
         header = ttk.Frame(parent)
@@ -251,8 +265,10 @@ class AppleControlDashboard(ControlDashboard):
             style="ToolbarSubtitle.TLabel", font=SMALL_BOLD_FONT)
         self.generator_header.pack(side="left", padx=(16, 0))
         if self._sidebar_visible:
+            # One line for every workspace: a wrapping subtitle changed the
+            # header height, and the content below jumped between workspaces.
             ttk.Label(titles, textvariable=self._workspace_subtitle, style="ToolbarSubtitle.TLabel",
-                      wraplength=500 if sys.platform == "win32" else 290).pack(anchor="w", pady=(3, 0))
+                      wraplength=round(480 * self.winfo_fpixels("1p"))).pack(anchor="w", pady=(3, 0))
         self._compact_navigation = ttk.Frame(header)
         if not self._sidebar_visible:
             self._compact_navigation.grid(row=1, column=0, sticky="w", pady=(6, 0))

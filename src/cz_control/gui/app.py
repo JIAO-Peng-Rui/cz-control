@@ -52,8 +52,8 @@ from .generator_controls import (cooling_review_action, cooling_trip_message,
 from .recording_view import RecordingHistory
 from .growth_display import GrowthDashboard
 from .theme import (
-    BG, PANEL, PANEL_2, BORDER, TEXT, MUTED, TEAL, BLUE, GREEN, AMBER, RED,
-    configure_form_styles, configure_button_styles, text_options,
+    BG, PANEL, PANEL_2, BORDER, FIELD_BORDER, TEXT, MUTED, TEAL, BLUE, GREEN, AMBER, RED,
+    configure_form_styles, configure_button_styles, text_options, tint,
 )
 from .typography import (
     BODY_FONT, BUTTON_FONT, COMPACT_METRIC_FONT, ENTRY_FONT, HEADING_FONT,
@@ -160,7 +160,11 @@ class AxisRangeTracker:
 
 
 class RoundedBadge(tk.Canvas):
-    """Fixed-size status pill that cannot make its parent layout jump."""
+    """Fixed-size status pill that cannot make its parent layout jump.
+
+    A pale tint with coloured text and outline: it reports a state. Solid
+    fills are reserved for buttons, so the pill does not look pressable.
+    """
 
     def __init__(
         self,
@@ -185,16 +189,18 @@ class RoundedBadge(tk.Canvas):
         self.delete("all")
         width = self._badge_width
         height = self._badge_height
-        radius = height // 2
-        # Two rectangles and two end circles form a stable rounded pill.
-        self.create_rectangle(radius, 0, width - radius, height, fill=color, outline="")
-        self.create_oval(0, 0, height, height, fill=color, outline="")
-        self.create_oval(width - height, 0, width, height, fill=color, outline="")
+        fill = tint(color)
+        # End arcs, a body and two edge lines form a stable outlined pill.
+        self.create_oval(1, 1, height - 1, height - 1, fill=fill, outline=color)
+        self.create_oval(width - height + 1, 1, width - 1, height - 1, fill=fill, outline=color)
+        self.create_rectangle(height / 2, 1, width - height / 2, height - 1, fill=fill, outline="")
+        for y in (1, height - 1):
+            self.create_line(height / 2, y, width - height / 2, y, fill=color)
         self.create_text(
             width / 2,
             height / 2,
             text=text,
-            fill="#ffffff",
+            fill=color,
             font=SMALL_BOLD_FONT,
         )
 
@@ -250,7 +256,7 @@ class DualAxisTrendChart(tk.Canvas):
         margin = 18
         title = self.create_text(
             margin, 14, text=self.title, anchor="nw", fill=TEXT,
-            font=HEADING_FONT, width=max(1, width - margin * 2), tags="chart-title",
+            font=SECTION_FONT, width=max(1, width - margin * 2), tags="chart-title",
         )
         title_box = self.bbox(title)
         row_y = (title_box[3] if title_box else 40) + 10
@@ -568,7 +574,8 @@ class ControlDashboard(tk.Tk):
         style.configure("TCheckbutton", font=BODY_FONT, padding=(4, 3))
         self._button_images = configure_button_styles(style, self)
         style.configure("TEntry", fieldbackground="#ffffff", foreground=TEXT,
-                        insertcolor=TEXT, bordercolor=BORDER, padding=8, font=ENTRY_FONT)
+                        insertcolor=TEXT, bordercolor=FIELD_BORDER, lightcolor=PANEL,
+                        padding=8, font=ENTRY_FONT)
         style.configure(
             "Locked.TEntry",
             fieldbackground="#e7ebee",
@@ -931,8 +938,10 @@ class ControlDashboard(tk.Tk):
         lamp.grid(row=0, column=1, padx=(8, 4))
         state = "STARTING" if device in self.workers else "NOT CONFIGURED"
         variable = tk.StringVar(value=state)
+        # The state word starts at its lamp, so the two read as one status.
+        # The slot stays 15 characters wide: changing states never move it.
         ttk.Label(header, textvariable=variable, style="Muted.TLabel",
-                  width=15, anchor="e", font=SMALL_BOLD_FONT).grid(row=0, column=2, sticky="e")
+                  width=15, anchor="w", font=SMALL_BOLD_FONT).grid(row=0, column=2, sticky="e")
         self._status_lamps[device] = lamp
         self._status_vars[device] = variable
         return frame
@@ -1182,8 +1191,9 @@ class ControlDashboard(tk.Tk):
         frame = ttk.Frame(parent, style="Panel.TFrame", padding=(12, 8))
         frame.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         frame.columnconfigure(0, weight=1)
-        ttk.Label(frame, text="Session log", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
-        self.log_text = tk.Text(frame, height=4, padx=8, pady=6,
+        ttk.Label(frame, text="Session log", style="Panel.TLabel", font=SECTION_FONT).grid(
+            row=0, column=0, sticky="w")
+        self.log_text = tk.Text(frame, height=4, padx=8, pady=6, wrap="word",
                                 font=MONO_FONT, state="disabled", **text_options(readonly=True))
         self.log_text.grid(row=1, column=0, sticky="ew", pady=(5, 0))
         return frame

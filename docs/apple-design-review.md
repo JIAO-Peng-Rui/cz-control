@@ -167,3 +167,49 @@ skip unchanged styles. In a 15-switch Mac simulation layout benchmark, callbacks
 to the next idle event measured about 2 ms, with a maximum below 3 ms. This
 measures GUI callback/geometry work, not end-to-end display refresh latency,
 and does not establish a numeric speed-up over the previous edition.
+
+## Cross-platform refinement — 15 December 2026
+
+Scope: presentation only, for the same fixed window on macOS and Windows. The
+startup geometry in `window_layout.py` is unchanged. No device, session, ramp
+or recording code was touched.
+
+Why Windows differs: Tk font sizes are points. One point is one pixel on a Mac
+and about 1.33 pixels at Windows' standard 96 DPI, while widths written in
+pixels stay the same. Text therefore outgrows fixed-pixel regions on Windows.
+The fixes below measure text instead of assuming one platform's metrics.
+
+| Finding | Severity | Change | Reference |
+| --- | --- | --- | --- |
+| The Material prep subtitle wrapped at 290 px, so the header grew by about 11 px and the whole workspace jumped when switching to it | High | Subtitle stays on one line; content starts at the same height in all three workspaces | `layout.md › Visual hierarchy` |
+| Stage table cut off "Affinage / neck", "Tête / shoulder" and two headings at Windows text sizes | High | The unchanged 610 px table request is shared by measured text width | `typography.md › Supporting Dynamic Type`: "Keep text truncation to a minimum" |
+| Sidebar title and notes wrapped onto extra lines at Windows text sizes | Medium | Sidebar labels are fitted to the fixed 152 px text width, never below 10 pt | `typography.md › Ensuring legibility` (macOS minimum 10 pt) |
+| Editable field outline was 1.31:1 on white | Medium | New `FIELD_BORDER` #87939F, 3.13:1; locked fields keep the quiet #DCE2E7 | Judgment, from WCAG 1.4.11; `color.md › Best practices` on varied lighting |
+| Text fields showed Clam's default blue-grey focus outline while dropdowns used teal | Medium | Both use a two-pixel teal outline | `accessibility.md › Speech`: "Let people use the keyboard alone" |
+| The speed state (FAST, MODERATE, SLOW) was a solid red, amber or green pill, the same look as Stop and Output OFF | Medium | Pale tint with coloured text and outline; solid fills are reserved for buttons. Text on tint is 4.58:1 to 5.33:1 | `color.md › Best practices`: "Avoid using the same color to mean different things" |
+| Status lamp sat about 100 px from its state word | Medium | The word starts at the lamp | `layout.md › Visual hierarchy`: "Group related items" |
+| Three title styles for sibling panels: 21 pt chart title, 15 pt card titles, 13 pt regular log title | Medium | All use the 15 pt bold section role | `typography.md › Conveying hierarchy` |
+| Sidebar rows were centred | Low | Rows share one leading edge; the compact header row stays centred | `layout.md › Visual hierarchy`: "Align elements to make them easier to scan" |
+| Session log broke lines in the middle of words | Low | Word wrapping | Judgment |
+| Tk's own message-box buttons raised an error in the button style handler on X11 | Low | Handler ignores widgets Tk built itself | — |
+
+Verification: the simulated app was rendered on a virtual display at macOS
+point scaling (1728×1117 and 1440×900) and at Windows 96 DPI scaling through
+the app's Windows layout branches (1920×1080 and 1366×768), before and after.
+Substitute fonts with similar or wider metrics were used, so this checks layout
+and fit, not exact glyph rendering. Neither a real Mac nor a real Windows
+display was inspected for this update.
+
+Not changed, for a later decision:
+
+- **System typeface on the Mac.** The interface uses Helvetica Neue; the
+  platform typeface is San Francisco (`typography.md › Using system fonts`).
+  Switching changes text widths in a fixed window and needs a look on the Mac.
+- **Text size on Windows.** Body text is 13 pt on both systems, which is 17 px
+  on Windows against 13 px on a Mac. Matching the Mac's proportions would mean
+  about 10 pt on Windows. This is a readability decision for the lab PC.
+- **Menu bar.** There is no Edit, Window or Help menu
+  (`the-menu-bar.md › Edit menu`, `› Window menu`, `› Help menu`).
+- **Edition wording.** The sidebar still says "Apple design edition" and
+  "Independent preview"; the Material prep title appears twice on its page.
+- Dark appearance remains deferred under the project's light-theme rule.

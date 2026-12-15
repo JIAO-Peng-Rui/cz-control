@@ -100,6 +100,8 @@ def install_button_styles(style, master, palettes, *, font, disabled_fill, disab
 
     def match_parent_surface(event):
         button = event.widget
+        if isinstance(button, str):
+            return  # a button Tk built itself (for example its own message box)
         name = str(button.cget("style") or "TButton")
         if name.startswith("CZSurface"):
             name = name.split(".", 1)[1]

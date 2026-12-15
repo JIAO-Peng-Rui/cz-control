@@ -11,6 +11,14 @@ Use `text_options()` for Tk Text borders, background and focus styling. Readonly
 numeric entries use the existing grey `Locked.TEntry` style. Preserve readable
 font sizes and stable container geometry when values or selections change.
 
+Tk font sizes are points: one pixel each on macOS, about 1.33 at Windows'
+standard 96 DPI, while pixel widths do not scale. Where text must fit a fixed
+pixel region, measure it with `text_width()` or `fitted_font()` from
+`typography.py` instead of assuming one platform. Editable fields use
+`FIELD_BORDER`; status pills use `tint()` with coloured text, and solid fills
+are reserved for buttons. Keep the contrast checks in
+`tests/gui/test_design_tokens.py` passing when changing the palette.
+
 # Continuous operation across workspaces
 
 Workspace selection is a view-only operation. Keep panels alive and show/hide

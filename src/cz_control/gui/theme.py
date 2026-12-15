@@ -9,6 +9,8 @@ BG = "#f3f5f7"
 PANEL = "#ffffff"
 PANEL_2 = "#ffffff"
 BORDER = "#dce2e7"
+# Editable field outline: 3.13:1 on white, so a field reads as a field in bright rooms.
+FIELD_BORDER = "#87939f"
 TEXT = "#1d2935"
 MUTED = "#566573"
 TEAL = "#006d66"
@@ -21,6 +23,12 @@ HOVER = "#e3eeec"
 LOCKED = "#e7ebee"
 PROFILE_STAGE_COLORS = ("#dcebf5", "#cbe8e3", "#e2f1ea", "#f6e6ce")
 GROWTH_STAGE_COLORS = (BLUE, TEAL, AMBER, "#8256a7")
+
+
+def tint(color: str, amount: float = 0.88) -> str:
+    """Pale surface for a status colour; the colour itself stays the text and outline."""
+    return "#" + "".join(f"{round(int(color[i:i + 2], 16) * (1 - amount) + 255 * amount):02x}"
+                         for i in (1, 3, 5))
 
 
 def configure_button_styles(style: ttk.Style, master) -> tuple:
@@ -47,18 +55,21 @@ def configure_form_styles(style: ttk.Style) -> None:
     style.configure("TScale", background=TEAL, troughcolor=TRACK, bordercolor=TRACK,
                     lightcolor=TEAL, darkcolor=TEAL, sliderlength=18, gripcount=0)
     style.map("TScale", background=[("disabled", LOCKED), ("active", TEAL)])
+    # Keyboard focus is a two-pixel teal outline, the same as dropdowns.
     style.map("TEntry", fieldbackground=[("disabled", LOCKED), ("readonly", LOCKED)],
-              foreground=[("disabled", MUTED), ("readonly", TEXT)])
+              foreground=[("disabled", MUTED), ("readonly", TEXT)],
+              bordercolor=[("disabled", BORDER), ("readonly", BORDER), ("focus", TEAL)],
+              lightcolor=[("disabled", LOCKED), ("readonly", LOCKED), ("focus", TEAL)])
     style.configure("TCombobox", font=ENTRY_FONT, padding=6, background=PANEL,
                     fieldbackground=PANEL, foreground=TEXT, arrowcolor=MUTED,
-                    bordercolor=BORDER, lightcolor=PANEL, darkcolor=PANEL,
+                    bordercolor=FIELD_BORDER, lightcolor=PANEL, darkcolor=PANEL,
                     selectbackground=TEAL, selectforeground=PANEL, arrowsize=14)
     style.map("TCombobox",
               fieldbackground=[("disabled", LOCKED), ("readonly", PANEL)],
               background=[("disabled", LOCKED), ("active", PANEL_2), ("readonly", PANEL)],
               foreground=[("disabled", MUTED), ("readonly", TEXT)],
               selectbackground=[("readonly", PANEL)], selectforeground=[("readonly", TEXT)],
-              bordercolor=[("focus", TEAL), ("active", BORDER)],
+              bordercolor=[("disabled", BORDER), ("focus", TEAL), ("active", FIELD_BORDER)],
               lightcolor=[("focus", TEAL), ("readonly", PANEL)],
               darkcolor=[("focus", TEAL), ("readonly", PANEL)],
               arrowcolor=[("disabled", MUTED), ("active", TEAL)])
@@ -100,5 +111,6 @@ def text_options(*, readonly: bool = False) -> dict:
     """Tk Text has no ttk style support; share its complete chrome explicitly."""
     return dict(background=PANEL_2 if readonly else PANEL, foreground=MUTED if readonly else TEXT,
                 insertbackground=TEXT, relief="flat", borderwidth=0, highlightthickness=1,
-                highlightbackground=BORDER, highlightcolor=TEAL, selectbackground=TEAL,
+                highlightbackground=BORDER if readonly else FIELD_BORDER, highlightcolor=TEAL,
+                selectbackground=TEAL,
                 selectforeground=PANEL)
