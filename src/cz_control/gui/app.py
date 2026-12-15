@@ -2181,6 +2181,7 @@ class ControlDashboard(tk.Tk):
         self.maximum_power_percent = settings.maximum_power
         self._last_generator_interlock = ""
         self._last_cooling_review = False
+        self._last_generator_recovery = (0, "")
         self._last_generator_advisories = (False,False)
         self.controls_enabled = self.simulation or settings.allow_controls
         self.workers = workers
@@ -2590,6 +2591,8 @@ class ControlDashboard(tk.Tk):
                 self._set_status("generator", "LOAD WARNING" if snapshot.load_warning else "AT LIMIT", AMBER)
             if hasattr(self, "generator_safety_note"):
                 self.generator_safety_note.set(
+                    "Fault 51950: automatic reset and restart in progress. Use Output OFF to cancel."
+                    if "automatic reset and restart in progress" in snapshot.output_interlock else
                     generator_interlock_message(snapshot)
                     if snapshot.fault_count or snapshot.fault_number else
                     f"Previous 51950 · {cooling_review_action(snapshot)}"
@@ -2617,6 +2620,11 @@ class ControlDashboard(tk.Tk):
             if snapshot.cooling_review_pending and not getattr(self, "_last_cooling_review", False):
                 self._log(generator_interlock_message(snapshot), error=True)
             self._last_cooling_review = snapshot.cooling_review_pending
+            # Automatic 51950 recovery outcomes are logged once per change.
+            recovery = (snapshot.recovery_count, snapshot.recovery_note)
+            if recovery[1] and recovery != getattr(self, "_last_generator_recovery", (0, "")):
+                self._log(f"{recovery[1]} Automatic resets this session: {recovery[0]}.")
+            self._last_generator_recovery = recovery
         elif isinstance(snapshot, BalanceSnapshot):
             self.balance_metric.set(f"{snapshot.value} {snapshot.unit}")
             self.balance_detail.set("Stable" if snapshot.stable else "Changing")

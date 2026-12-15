@@ -17,6 +17,15 @@ from cz_control.gui.runtime import DeviceEvent, DeviceWorker, GeneratorReviewReq
 from cz_control.gui.udc_runtime import UdcGeneratorRuntime
 
 
+@pytest.fixture(autouse=True)
+def supervised_reset_only(monkeypatch):
+    """These tests cover the operator-reviewed path, with automatic recovery off.
+
+    Automatic 51950 recovery is tested in test_cooling_auto_recovery.py.
+    """
+    monkeypatch.setattr("cz_control.gui.udc_runtime.AUTO_RECOVERY_FAULTS", frozenset())
+
+
 class Plant(SimulatedTruHeatGenerator):
     fault = (0, 0, 0)
     stops = 0

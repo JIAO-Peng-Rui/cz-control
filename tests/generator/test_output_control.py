@@ -160,3 +160,54 @@ def test_cooling_reset_timeout_never_resends_and_permission_is_required(monkeypa
     with pytest.raises(Exception, match="Timed out"):
         driver.reset_cooling_fault(before_write=lambda: None)
     assert wire.output_writes == [(0x51, 1)]
+
+
+def test_automatic_51950_recovery_wire_sequence_through_the_real_driver(monkeypatch):
+    """Worker-level recovery on an emulated link: OFF, zero, one reset, guarded ON."""
+    from cz_control.gui.udc_runtime import UdcGeneratorRuntime
+
+    class Plant(GeneratorWire):
+        def write(self, data):
+            command = decode_frame(data)
+            f, v = command.function, command.value
+            if f == 0x43:
+                self.raw = v
+            elif f in (0xE1, 0xE6, 0xE7, 0xE8):
+                self.writes.append(data)
+                on = self.operating and self.switching
+                level = self.raw * 1000 // 4095 if on else 0
+                status = 0x4000 | self.remote << 8 | (3 if on else 0)
+                self.incoming.extend(encode_frame(f & 0x7F, status if f == 0xE1 else level))
+                return len(data)
+            return super().write(data)
+
+    wire = Plant()
+    wire.mode = 0
+    def open_serial(**_):
+        wire.is_open = True
+        return wire
+    monkeypatch.setattr(module.serial, "Serial", open_serial)
+    driver = SerialTruHeatGenerator(GeneratorSerialSettings(
+        port="FAKE", timeout_seconds=.001, trials=2, writes_enabled=True, mode_changes_enabled=True,
+        output_changes_enabled=True, max_power_percent=Decimal(50), max_voltage_percent=Decimal(50)))
+    clock = [0.0]
+    runtime = UdcGeneratorRuntime(driver, maximum_power=50, maximum_voltage=50, monotonic=lambda: clock[0])
+    runtime.enable_output()
+    runtime.start_ramp(5, 3600)
+    for clock[0] in range(1, 20):
+        runtime.poll()
+    assert wire.raw > 0 and wire.operating == wire.switching == 1
+    wire.fault, wire.operating, wire.switching = 50, 0, 0      # generator trips on 519/50
+    wire.writes.clear()
+    clock[0] = 20
+    snapshot = runtime.poll()
+    writes = wire.output_writes
+    assert writes.count((0x51, 1)) == 1 and writes.count((0x4F, 1)) == 1 and writes.count((0x50, 1)) == 1
+    reset, on, release = writes.index((0x51, 1)), writes.index((0x4F, 1)), writes.index((0x50, 1))
+    assert (0x43, 0) in writes[:reset] and (0x4F, 0) in writes[:reset] and (0x50, 0) in writes[:reset]
+    assert reset < on < release and all(f != 0x43 or v == 0 for f, v in writes)
+    assert snapshot.recovery_count == 1 and not snapshot.output_interlock and not snapshot.fault_number
+    for clock[0] in range(21, 60):
+        snapshot = runtime.poll()
+    assert wire.raw > 0 and snapshot.ramp_target_percent == 5 and not snapshot.output_interlock
+    assert wire.output_writes.count((0x51, 1)) == 1

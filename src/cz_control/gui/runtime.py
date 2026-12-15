@@ -70,6 +70,8 @@ class GeneratorSnapshot:
     cooling_review_required: bool = False
     cooling_trip_id: int = 0
     cooling_reset_review_id: int = 0
+    recovery_count: int = 0
+    recovery_note: str = ""
 
     @property
     def cooling_review_pending(self) -> bool:

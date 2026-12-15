@@ -120,6 +120,8 @@ No automatic fault reset or cooling-interlock bypass is introduced.
 
 ## Power supply cooling flow (51950)
 
+**Automatic recovery, approved 2026-12-15.** On an unlocked session that had output on, a single pending 51950 is now reset and output restarted automatically, returning to the previous working power and ramp. The trip is still recorded as described below. The statements in this section that a disappearing fault does not authorize a reset, enable or replay now apply to every other fault and to sessions that did not have output on. See "Automatic recovery from 51950" in the README for the sequence, retry behaviour and how to cancel or switch it off. The generator's own cooling interlock is unchanged: a restart only succeeds once the generator itself reports the fault cleared.
+
 Open **Session → Recording Details… → Cooling trips · 51950** to see a timestamp list for the current or a saved run. Select a period or press **Refresh** to read the latest committed events. Each row represents one detected episode. The display shows the newest 200 entries in the selected period, with acquisition times in UTC and the last usable UDC sample. The recording retains all committed events. Actual power uses the UDC voltage/current indicator. Missing prior values appear as dashes. This history cannot issue commands or change the current target.
 
 The generator worker checks the fault summary before the remaining feedback reads on every poll, including during Hold, across workspace changes and after output is interrupted. The normal polling interval is one second. This is supervisory monitoring. A fault that appears and disappears between polls may be missed.

@@ -322,6 +322,11 @@ and durable recording must continue throughout recovery, independently of the
 visible workspace. No automatic generator reset or restart is implemented by
 this requirement entry.
 
+2026-12-15 implementation: automatic reset and restart for a single pending
+519/50 only, approved by the persons in charge. The eligible-fault list, retry
+delay and recorded outcomes are implemented; the number of attempts is unlimited
+by the operator's decision. See the README, "Automatic recovery from 51950".
+
 2026-12-02 implementation: the session-owned generator worker now checks faults
 before advancing ramps and cancels/latches on faults, lost feedback or unexpected
 output loss. Monitoring/recording remain active. Unlocked sessions attempt

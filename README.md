@@ -1115,6 +1115,25 @@ the reset outcome is uncertain. After clearance, **Enable output…** at zero
 and **Start ramp** are separate operator actions. This procedure has been
 tested with a simulated generator and an emulated serial link.
 
+**Automatic recovery from 51950 (added 2026-12-15).** The persons in charge
+verified that resetting fault 51950 and restarting poses no risk and approved doing
+it automatically. On an unlocked session where this program had output on, and
+51950 is the only pending fault, the generator worker records the trip as before
+and then, without a prompt: confirms block/OFF and a zero UDC request, sends one
+guarded fault reset, confirms the fault is gone, runs the normal zero-setpoint
+enable, and resumes the previous working power and ramp. Voltage climbs back
+through the usual feedback loop (about 1 point per second at most) under the
+configured ceilings. If the fault is still reported, the attempt repeats every
+5 s with no limit on the number of attempts; **Output OFF** cancels it. If output
+was not on under this session, the fault is reset and output stays OFF. Any other
+fault code, more than one pending fault, lost feedback, an unexpected stop without
+the code, and read-only sessions behave as before, and the reviewed reset in the
+Tools menu remains available. Each recovery is written to the session log and to
+the recorded generator readings (`recovery_count`, `recovery_note`). Eligible codes
+are `AUTO_RECOVERY_FAULTS` in `src/cz_control/gui/udc_runtime.py`; an empty set
+switches the feature off. Tested with the simulated generator and an emulated
+serial link only, not on the physical generator.
+
 ## Translation-axis diagnostic
 
 The Schneider Electric Lexium MDrive translation axis uses the conversion
