@@ -19,6 +19,7 @@ class GeneratorWire:
         self.remote = 3
         self.reject_on = self.fault_after_on = False
         self.drop_once = None
+        self.extra_faults = 0
 
     def reset_input_buffer(self):
         self.incoming.clear()
@@ -37,12 +38,14 @@ class GeneratorWire:
                 self.fault = 50
         elif f == 0x50:
             self.switching = v
+        elif f == 0x51 and v == 1:
+            self.fault = 0
         if (f, v) == self.drop_once:
             self.drop_once = None
             return len(data)  # command executed, but acknowledgement was lost
         values = {0xCF:self.operating, 0xD0:self.switching, 0xC3:self.raw,
                   0xCD:self.mode, 0xE1:(0x4000 | self.remote << 8), 0xE2:0,
-                  0xE3:int(bool(self.fault)), 0xE4:519, 0xE5:self.fault}
+                  0xE3:int(bool(self.fault)) + self.extra_faults, 0xE4:519, 0xE5:self.fault}
         self.incoming.extend(encode_frame(f & 0x7F, values[f]) if f in values else encode_frame(0x06))
         return len(data)
 
@@ -122,3 +125,38 @@ def test_off_still_attempted_if_block_ack_lost(monkeypatch):
         driver.disable_output()
     assert wire.output_writes == [(0x50,0), (0x4F,0)]
     assert wire.operating == wire.switching == 0
+
+
+def test_reviewed_cooling_reset_sends_only_one_reset_and_checks_confirmation(monkeypatch):
+    driver, wire = connected(monkeypatch)
+    wire.fault = 50
+    checks = []
+    driver.reset_cooling_fault(before_write=lambda: checks.append(list(wire.output_writes)))
+    assert checks == [[]] and wire.output_writes == [(0x51, 1)]
+    assert wire.operating == wire.switching == wire.raw == wire.fault == 0
+
+
+@pytest.mark.parametrize("field,value", [
+    ("extra_faults", 1), ("fault", 0), ("fault", 49), ("raw", 1), ("operating", 1),
+    ("switching", 1), ("remote", 1),
+])
+def test_cooling_reset_rechecks_hardware_before_write(monkeypatch, field, value):
+    driver, wire = connected(monkeypatch)
+    wire.fault = 50
+    setattr(wire, field, value)
+    with pytest.raises(GeneratorSafetyError):
+        driver.reset_cooling_fault(before_write=lambda: pytest.fail("unexpected write attempt"))
+    assert wire.output_writes == []
+
+
+def test_cooling_reset_timeout_never_resends_and_permission_is_required(monkeypatch):
+    driver, wire = connected(monkeypatch, writes_enabled=False)
+    with pytest.raises(GeneratorSafetyError):
+        driver.reset_cooling_fault(before_write=lambda: pytest.fail("unexpected write attempt"))
+    assert not wire.writes
+    driver, wire = connected(monkeypatch)
+    wire.fault = 50
+    wire.drop_once = (0x51, 1)
+    with pytest.raises(Exception, match="Timed out"):
+        driver.reset_cooling_fault(before_write=lambda: None)
+    assert wire.output_writes == [(0x51, 1)]

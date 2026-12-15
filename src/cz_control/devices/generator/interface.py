@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Protocol
+from typing import Callable, Protocol
+
+from .errors import GeneratorSafetyError
 
 from .model import (
     FaultSummary,
@@ -11,6 +13,7 @@ from .model import (
     OperatingState,
     PowerReading,
     RegulationMode,
+    RemoteControlMode,
 )
 
 
@@ -19,6 +22,7 @@ class PowerGenerator(Protocol):
     def read_operating_state(self) -> OperatingState: ...
     def enable_output(self) -> None: ...
     def disable_output(self) -> None: ...
+    def reset_cooling_fault(self, *, before_write: Callable[[], None]) -> None: ...
     def set_regulation_mode(self, mode: RegulationMode) -> RegulationMode: ...
     def read_power_setpoint_percent(self) -> PowerReading: ...
     def read_actual_power_percent(self) -> PowerReading: ...
@@ -31,3 +35,16 @@ class PowerGenerator(Protocol):
         self, percent: Decimal | float | int | str
     ) -> PowerReading: ...
     def close(self) -> None: ...
+
+
+def check_cooling_reset_conditions(generator: PowerGenerator) -> None:
+    """Re-read conditions at the device just before a supervised reset."""
+    status = generator.read_status()
+    if status.remote_control_mode is not RemoteControlMode.RS232:
+        raise GeneratorSafetyError("Cooling reset requires RS232 control.")
+    if (generator.read_operating_state() is not OperatingState.OFF or status.switching_on
+            or generator.read_power_setpoint_percent().raw != 0):
+        raise GeneratorSafetyError("Use Output OFF and verify a zero setpoint before reviewing the fault.")
+    faults = generator.read_fault_summary()
+    if (faults.count, faults.function_number, faults.fault_number) != (1, 519, 50):
+        raise GeneratorSafetyError("Cooling reset requires 51950 to be the only pending fault. Check the panel.")

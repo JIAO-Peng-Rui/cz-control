@@ -264,3 +264,159 @@ def test_generator_card_updates_after_panel_reset_and_logs_clearance_once():
     finally:
         runtime.shutdown()
         app.events.close()
+
+
+@pytest.mark.parametrize("decision", ["cancel", "confirm", "other fault", "new trip", "stale", "new session"])
+def test_supervised_reset_from_tools_dialog(monkeypatch, decision):
+    from dataclasses import replace
+    from cz_control.gui import app as gui
+
+    g = Plant(regulation_mode=RegulationMode.UDC)
+    runtime = UdcGeneratorRuntime(g)
+    backend = SessionBackend(simulation=True, temporary=True)
+    app = SimpleNamespace(events=backend, workers={"generator": object()}, writable_devices={"generator"},
+                          _closing=False, _switching_session=False, _translation_interlock=False,
+                          _growth_locked=False, simulation=False, controls_enabled=True)
+    actions, prompts, notices, samples = [], [], [], []
+    app._submit = lambda device, label, action, **kw: actions.append(action)
+    runtime.on_command_sample = samples.append
+
+    def publish(fault):
+        g.fault = fault
+        event = DeviceEvent.now("generator", "reading", runtime.poll())
+        backend.put(event)
+        return event
+
+    def confirm(title, text, **kwargs):
+        assert kwargs["default"] == "no" and "ALL pending faults" in text
+        prompts.append(title)
+        if decision == "other fault":
+            publish((2, 519, 50))
+            publish((1, 519, 50))
+        if decision == "new trip":
+            publish((0, 0, 0))
+            publish((1, 519, 50))
+        if decision == "new session":
+            app.workers = {"generator": object()}
+        return decision != "cancel"
+
+    monkeypatch.setattr(gui.messagebox, "askyesno", confirm)
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda title, text, **kw: notices.append(text))
+    try:
+        event = publish((1, 519, 50))
+        if decision == "stale":
+            backend.put(replace(event, monotonic_s=event.monotonic_s - 10))
+        gui.ControlDashboard._review_cooling_fault(app)
+        assert len(actions) == int(decision == "confirm")
+        assert len(prompts) == int(decision != "stale")
+        assert bool(notices) == (decision not in {"cancel", "confirm"})
+        if actions:
+            assert "Fault clearance confirmed" in actions[0](runtime)
+            assert len(samples) == 1 and samples[0].cooling_review_pending
+            assert samples[0].operating_state is OperatingState.OFF
+            assert not samples[0].ramp_active and samples[0].setpoint_percent == 0
+        assert not g.starts and not g.commanded_raw_values
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize("result", ["lost ack", "still active", "replacement"])
+def test_uncertain_or_persistent_reset_cannot_repeat_for_same_trip(monkeypatch, result):
+    g = Plant(regulation_mode=RegulationMode.UDC)
+    runtime = UdcGeneratorRuntime(g)
+    g.fault = (1, 519, 50)
+    seen = runtime.poll()
+    attempts = []
+
+    def send(*, before_write):
+        before_write()
+        attempts.append(1)
+        if result == "lost ack":
+            raise TimeoutError("serial timeout")
+        if result == "replacement":
+            g.fault = (1, 514, 31)
+
+    monkeypatch.setattr(g, "reset_cooling_fault", send)
+    for _ in range(2):
+        with pytest.raises((GeneratorReviewRequired, RuntimeError)):
+            runtime.reset_reviewed_cooling_fault(seen.cooling_trip_id, seen.cooling_reset_review_id,
+                                                 check_confirmation=lambda: None)
+    assert len(attempts) == 1
+    assert not g.starts and not g.commanded_raw_values and runtime.output_interlock
+
+
+def test_changed_ownership_at_wire_and_lost_feedback_invalidate_reset(monkeypatch):
+    g = Plant(regulation_mode=RegulationMode.UDC)
+    runtime = UdcGeneratorRuntime(g)
+    g.fault = (1, 519, 50)
+    seen = runtime.poll()
+    reviews = []
+
+    def confirm():
+        if reviews:
+            raise GeneratorReviewRequired("session changed")
+        reviews.append(1)
+
+    with pytest.raises(GeneratorReviewRequired, match="session changed"):
+        runtime.reset_reviewed_cooling_fault(seen.cooling_trip_id, seen.cooling_reset_review_id,
+                                             check_confirmation=confirm)
+    assert g.fault == (1, 519, 50)
+    with monkeypatch.context() as patch:
+        def disconnected():
+            raise TimeoutError("lost connection")
+        patch.setattr(g, "read_fault_summary", disconnected)
+        with pytest.raises(TimeoutError):
+            runtime.poll()
+    later = runtime.poll()
+    assert later.cooling_trip_id == seen.cooling_trip_id
+    assert later.cooling_reset_review_id != seen.cooling_reset_review_id
+    with pytest.raises(GeneratorReviewRequired):
+        runtime.reset_reviewed_cooling_fault(seen.cooling_trip_id, seen.cooling_reset_review_id,
+                                             check_confirmation=lambda: None)
+    assert g.fault == (1, 519, 50) and not g.starts
+
+
+def test_reviewed_reset_through_worker_records_confirmation_and_clearance(tmp_path, monkeypatch):
+    from threading import Event
+    from cz_control.gui import app as gui
+
+    backend = SessionBackend(tmp_path, temporary=False)
+    g = Plant(regulation_mode=RegulationMode.UDC)
+    g.fault = (1, 519, 50)
+    runtime = UdcGeneratorRuntime(g)
+    worker = DeviceWorker("generator", runtime, lambda device: device.poll(), backend, interval_seconds=0.1)
+    app = SimpleNamespace(events=backend, workers={"generator": worker}, writable_devices={"generator"},
+                          _closing=False, _switching_session=False, _translation_interlock=False,
+                          _growth_locked=False, simulation=False, controls_enabled=True)
+    app._submit = lambda *args, **kw: gui.ControlDashboard._submit(app, *args, **kw)
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *args, **kw: True)
+    backend.start()
+    try:
+        worker.start()
+        observed = Event()
+        # Publish one complete acquisition before opening the operator dialog.
+        def acquire(device):
+            worker._publish_reading(device.poll())
+            observed.set()
+        worker.submit("acquire", acquire)
+        assert observed.wait(2)
+        gui.ControlDashboard._review_cooling_fault(app)
+        finished = Event()
+        worker.submit("barrier", lambda device: finished.set())
+        assert finished.wait(2)
+        cleared = backend.latest("generator").payload
+        assert cleared.cooling_review_pending and not cleared.ramp_active
+        assert cleared.operating_state is OperatingState.OFF and cleared.setpoint_percent == 0
+        assert not g.starts and not g.commanded_raw_values
+    finally:
+        worker.stop()
+        backend.close()
+    with closing(sqlite3.connect(backend.recorder.path)) as db:
+        records = [(kind, json.loads(payload)) for kind, payload in db.execute(
+            "SELECT kind,payload_json FROM events WHERE device='generator' AND "
+            "kind IN ('command_intent','command_requested','command') ORDER BY rowid")]
+    reset_records = [(kind, data) for kind, data in records if data["label"] == "reset reviewed cooling fault"]
+    assert [kind for kind, _ in reset_records] == ["command_intent", "command_requested", "command"]
+    assert reset_records[0][1]["parameters"] == {"reviewed_cooling_trip": 1, "operator_confirmed_cooling": True}
+    assert reset_records[1][1]["request_id"] == reset_records[2][1]["request_id"]
+    assert "clearance confirmed" in reset_records[2][1]["result"]

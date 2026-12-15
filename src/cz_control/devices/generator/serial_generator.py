@@ -8,7 +8,7 @@ from glob import glob
 import time
 from threading import RLock
 from types import TracebackType
-from typing import Self
+from typing import Callable, Self
 
 import serial
 
@@ -18,6 +18,7 @@ from .errors import (
     GeneratorSafetyError,
     GeneratorTimeoutError,
 )
+from .interface import check_cooling_reset_conditions
 from .model import (
     FaultSummary,
     GeneratorStatus,
@@ -37,6 +38,7 @@ from .protocol import (
     READ_OPERATING_STATE,
     WRITE_OPERATING_STATE,
     WRITE_SWITCHING,
+    WRITE_FAULT_RESET,
     READ_SWITCHING,
     READ_REGULATION_MODE,
     READ_SETPOINT,
@@ -191,6 +193,17 @@ class SerialTruHeatGenerator:
     def _check_output_permission(self) -> None:
         if not self.settings.output_changes_enabled or not self.settings.writes_enabled:
             raise GeneratorSafetyError("Output ON/OFF commands are disabled on this connection")
+
+    def reset_cooling_fault(self, *, before_write: Callable[[], None]) -> None:
+        """Manual table 8.7. Reset clears all pending faults. Never retry a write."""
+        self._check_output_permission()
+        with self._lock:
+            if self._read_value(READ_SWITCHING) != 0:
+                raise GeneratorSafetyError("Use Output OFF to block switching before reviewing the fault.")
+            check_cooling_reset_conditions(self)
+            reply = self._transaction(encode_frame(WRITE_FAULT_RESET, 1),
+                                      retry=False, before_write=before_write)
+            decode_ack(reply)
 
     def _output_write(self, function: int, value: int) -> None:
         decode_ack(self._transaction(encode_frame(function, value), retry=False))

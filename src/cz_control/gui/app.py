@@ -23,6 +23,7 @@ from .runtime import (
     DeviceEvent,
     DeviceWorker,
     GeneratorRuntime,
+    GeneratorReviewRequired,
     GeneratorSnapshot,
     RotationSnapshot,
     TimeSeries,
@@ -584,6 +585,8 @@ class ControlDashboard(tk.Tk):
     def _build_menu(self) -> None:
         menu = tk.Menu(self)
         tools = tk.Menu(menu, tearoff=False)
+        tools.add_command(label="Review cooling fault 51950…", command=self._review_cooling_fault)
+        tools.add_separator()
         tools.add_command(label="Translation safety setup…", command=self._open_limit_setup)
         tools.add_command(
             label="Translation calibration…",
@@ -2853,6 +2856,54 @@ class ControlDashboard(tk.Tk):
         ):
             self._submit("generator", "new load reference", lambda runtime: runtime.reset_load_reference(),
                          parameters={"reference_policy":"five seconds stable I/U; explicit operator reset"})
+
+    def _review_cooling_fault(self) -> None:
+        backend = self.events
+        worker = self.workers.get("generator")
+
+        def current_trip():
+            if (not isinstance(backend, SessionBackend) or self.events is not backend or worker is None
+                    or self.workers.get("generator") is not worker or self._closing or self._switching_session
+                    or self._growth_locked or backend.regulation_active or self._translation_interlock
+                    or "generator" not in self.writable_devices or not self.simulation and not self.controls_enabled):
+                raise GeneratorReviewRequired("Cooling reset requires an unlocked manual generator session.")
+            event = backend.device_state("generator")
+            if (event is None or event.kind != "reading" or event.monotonic_s is None
+                    or not 0 <= time.monotonic() - event.monotonic_s <= 3):
+                raise GeneratorReviewRequired("Waiting for fresh generator feedback. Check the connection.")
+            sample = event.payload
+            if (not sample.cooling_review_required or
+                    (sample.fault_count, sample.fault_function, sample.fault_number) != (1, 519, 50)):
+                raise GeneratorReviewRequired("Reset requires exactly one current fault, 51950. Check the panel.")
+            if sample.remote_label != "RS232":
+                raise GeneratorReviewRequired("Cooling reset requires RS232 control.")
+            if sample.operating_state.name != "OFF" or sample.switching_on or sample.setpoint_percent != 0:
+                raise GeneratorReviewRequired("Use Output OFF to block output and zero the setpoint, then review again.")
+            return sample.cooling_trip_id, sample.cooling_reset_review_id
+
+        try:
+            review = current_trip()
+            if not messagebox.askyesno(
+                    "Reset cooling fault 51950?",
+                    "Have you checked flow in the generator power-supply branch, resolved the cause, "
+                    "and verified that 51950 is the only fault on the panel?\n\n"
+                    "The generator reset clears ALL pending faults. Yes sends one reset for this trip. "
+                    "Power stays OFF at zero.",
+                    icon="warning", default="no", parent=self):
+                return
+            confirmed_at = time.monotonic()
+
+            def check_confirmation():
+                if time.monotonic() - confirmed_at > 3 or current_trip() != review:
+                    raise GeneratorReviewRequired("Cooling reset confirmation expired or the fault changed. Review again.")
+
+            check_confirmation()
+        except GeneratorReviewRequired as error:
+            messagebox.showinfo("Cooling fault review", str(error), parent=self)
+            return
+        self._submit("generator", "reset reviewed cooling fault",
+                     lambda runtime: runtime.reset_reviewed_cooling_fault(*review, check_confirmation=check_confirmation),
+                     parameters={"reviewed_cooling_trip": review[0], "operator_confirmed_cooling": True})
 
     def _enable_generator_output(self) -> None:
         backend = self.events

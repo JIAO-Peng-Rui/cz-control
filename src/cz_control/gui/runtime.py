@@ -69,6 +69,7 @@ class GeneratorSnapshot:
     power_basis: str = "PDC"
     cooling_review_required: bool = False
     cooling_trip_id: int = 0
+    cooling_reset_review_id: int = 0
 
     @property
     def cooling_review_pending(self) -> bool:

@@ -1073,7 +1073,7 @@ quantizes every setpoint to the selected front-panel scale, reads back every
 write, and stops sending updates on communication failure. Regulation-mode
 changes use the separate guarded command above. The CLI remains a setpoint-only
 tool. The GUI's explicit output controls use the separate guarded library
-`enable_output()` / `disable_output()` methods; fault reset is not implemented.
+`enable_output()` and `disable_output()` methods. The GUI also supports an operator-confirmed reset for fault 51950.
 
 ### Explicit generator output and fault monitoring
 
@@ -1105,13 +1105,15 @@ workspaces. Faults, lost feedback or unexpected output loss cancel the ramp and
 latch a review requirement. On an unlocked connection it attempts block/OFF
 once; monitoring and recording continue. The GUI now shows the full function /
 fault code (for example **51950**), and records the interlock reason. Link recovery
-or fault clearance does not restart output/ramping. To recover, resolve the cause,
-clear the error using the approved panel procedure, return the setpoint to zero,
-explicitly enable, and submit a new ramp. No `0x51` fault-reset command or blanket
-automatic restart is implemented. A suspected false cooling trip still requires
-verified cooling and a manufacturer-supported recovery policy before automatic
-reset/restart can be considered. Tests use an emulated serial link only; these
-output controls have not been tested on the physical generator.
+or fault clearance leaves the generator under operator control. For a single
+51950, verify cooling in the power-supply branch and resolve the cause.
+Use **Output OFF** if needed to block switching and zero the stored setpoint,
+then select **Tools → Review cooling fault 51950…**. Compare the fault with
+the panel before confirming. The device reset clears all pending faults.
+Each confirmation permits one reset attempt for that trip. Check the panel if
+the reset outcome is uncertain. After clearance, **Enable output…** at zero
+and **Start ramp** are separate operator actions. This procedure has been
+tested with a simulated generator and an emulated serial link.
 
 ## Translation-axis diagnostic
 

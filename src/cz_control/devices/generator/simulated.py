@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from .errors import GeneratorSafetyError
+from .interface import check_cooling_reset_conditions
 from .model import (
     FaultSummary,
     GeneratorStatus,
@@ -16,6 +17,8 @@ from .model import (
 
 
 class SimulatedTruHeatGenerator:
+    fault = (0, 500, 0)
+
     def __init__(
         self,
         *,
@@ -104,7 +107,12 @@ class SimulatedTruHeatGenerator:
         return GeneratorStatus.now(0x4303 if self.operating_state is OperatingState.ON else 0x4300, 0)
 
     def read_fault_summary(self) -> FaultSummary:
-        return FaultSummary.now(0, 500, 0)
+        return FaultSummary.now(*self.fault)
+
+    def reset_cooling_fault(self, *, before_write) -> None:
+        check_cooling_reset_conditions(self)
+        before_write()
+        self.fault = (0, 500, 0)
 
     def set_power_setpoint_percent(
         self, percent: Decimal | float | int | str

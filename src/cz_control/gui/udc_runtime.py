@@ -91,6 +91,50 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         self._ramping = False
         self._cooling_active = self._cooling_review = False
         self.cooling_trip_id = 0
+        self._reset_attempted_trip = None
+        self._reset_review_id = 0
+        self._reset_review_open = False
+
+    def poll(self):
+        try:
+            return super().poll()
+        except Exception:
+            self._reset_review_open = False
+            raise
+
+    def reset_reviewed_cooling_fault(self, trip_id, review_id, *, check_confirmation):
+        """One operator confirmation covers one write for the observed episode."""
+        def verify_review():
+            check_confirmation()
+            if (not self._manage_output or not self._cooling_active or not self._cooling_review
+                    or not self.output_interlock or self.cooling_trip_id != trip_id
+                    or not self._reset_review_open or self._reset_review_id != review_id):
+                raise GeneratorReviewRequired("Cooling fault or control session changed. Review the current fault.")
+            if self._reset_attempted_trip == trip_id:
+                raise GeneratorReviewRequired("Reset already attempted for this trip. Check the generator panel.")
+
+        def consume_review():
+            verify_review()
+            self._reset_attempted_trip = trip_id
+
+        verify_review()
+        try:
+            self.generator.reset_cooling_fault(before_write=consume_review)
+            sample = self._poll_checked(advance=False)
+        except Exception as error:
+            if self._reset_attempted_trip == trip_id:
+                raise RuntimeError(f"Reset outcome unconfirmed. Check the generator panel. {error}") from error
+            raise
+        if self.on_command_sample is not None:
+            self.on_command_sample(sample)
+        if sample.operating_state is not OperatingState.OFF or sample.switching_on or sample.setpoint_percent != 0:
+            self.disable_output()
+            raise GeneratorReviewRequired("Unexpected output state after reset. Output OFF requested. Check the panel.")
+        if sample.fault_count or sample.fault_number:
+            raise GeneratorReviewRequired(
+                f"Reset acknowledged. Generator still reports {sample.fault_count} fault(s), "
+                f"code {sample.fault_function}/{sample.fault_number:02d}. Check the panel.")
+        return "Fault clearance confirmed. Generator OFF at zero."
 
     def enable_output(self):
         # A duplicate click is a rejected request, not a failed ON transition.
@@ -333,6 +377,13 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         if self.output_interlock:
             operating = self.generator.read_operating_state()
             status = self.generator.read_status()
+        reset_eligible = ((faults.count, faults.function_number, faults.fault_number) == (1, 519, 50)
+                          and operating is OperatingState.OFF and not status.switching_on and nominal.raw == 0
+                          and status.remote_control_mode is not None and status.remote_control_mode.name == "RS232")
+        if reset_eligible and (not self._reset_review_open or self._last_received is None
+                               or now - self._last_received > 3):
+            self._reset_review_id += 1
+        self._reset_review_open = reset_eligible
         # Observing an already-running generator never claims its output.
         # Only a confirmed Enable or an accepted ramp sets _was_output_on.
         snapshot = GeneratorSnapshot(mode,operating,nominal.percent,pdc.percent,
@@ -347,6 +398,6 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             voltage_acquired_at=voltage.received_at,current_acquired_at=current.received_at,
             pdc_acquired_at=pdc.received_at,nominal_acquired_at=nominal.received_at,
             power_basis="U_percent*I_percent/100", cooling_review_required=self._cooling_review,
-            cooling_trip_id=self.cooling_trip_id)
+            cooling_trip_id=self.cooling_trip_id, cooling_reset_review_id=self._reset_review_id)
         self._last_snapshot,self._last_received = snapshot,now
         return snapshot
