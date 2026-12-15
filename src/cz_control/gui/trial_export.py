@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .export_files import publish_export
 from .trial_journal import read_trial_records, utc_now
 
 
@@ -73,11 +74,7 @@ def export_trial(review,destination,*,overwrite=False):
                                 writer.writerow(("sequence","utc","monotonic_s","elapsed_s","channel","value"))
                                 writer.writerows(db.execute("SELECT e.sequence,e.utc,e.monotonic_s,e.elapsed_s,t.channel,t.value "
                                     "FROM events e JOIN trends t ON e.sequence=t.sequence ORDER BY e.sequence,t.channel"))
-            with open(temporary,"rb") as stream:os.fsync(stream.fileno())
-            if overwrite:os.replace(temporary,destination)
-            else:
-                os.link(temporary,destination) # atomic no-clobber publication
-                os.unlink(temporary)
+            publish_export(temporary, destination, overwrite=overwrite)
             return str(destination)
         finally:
             if os.path.exists(temporary):os.unlink(temporary)

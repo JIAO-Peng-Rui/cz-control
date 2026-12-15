@@ -7,6 +7,7 @@ import tempfile
 from threading import Lock
 
 from cz_control.growth_schedule import day_stage_label, month_weeks, stages_on_day
+from .export_files import publish_export
 from .theme import BORDER, GROWTH_STAGE_COLORS, MUTED, PANEL, PANEL_2, TEAL, TEXT, TRACK
 
 _FONT_LOCK = Lock()
@@ -108,9 +109,7 @@ def export_schedule_pdf(schedule, destination):
             text(width-94, 22, f"{page} / {len(schedule.months)}", 8, MUTED)
             pdf.showPage()
         pdf.save()
-        with open(temporary, "rb") as stream:
-            os.fsync(stream.fileno())
-        os.replace(temporary, destination)
+        publish_export(temporary, destination, overwrite=True)
         return str(destination)
     finally:
         if os.path.exists(temporary):
