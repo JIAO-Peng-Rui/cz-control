@@ -1,0 +1,291 @@
+"""Session-owned UDC power feedback, using the existing generator worker only.
+
+Power here is the legacy U%*I%/100 indicator; PDC remains a separate readback.
+No code in this module enables output in response to a fault or recovered link.
+"""
+from collections import deque
+from dataclasses import replace
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_FLOOR
+from statistics import median
+
+from cz_control.devices.generator import OperatingState, RegulationMode
+from .runtime import GeneratorRuntime, GeneratorSnapshot
+
+D = Decimal
+
+
+class LoadMonitor:
+    """Frozen per-output-session reference; sustained deviations, no power action."""
+    def __init__(self, threshold=30):
+        self.threshold = D(str(threshold))
+        if not self.threshold.is_finite() or not 5 <= self.threshold <= 200:
+            raise ValueError("Load warning threshold must be 5–200%")
+        self.reset()
+
+    def reset(self):
+        self.reference = None
+        self.samples = deque(maxlen=32)
+        self.since = None
+        self.warning = ""
+        self.change = None
+        self.ratio = None
+
+    def update(self, now, voltage, current, *, on, settled):
+        if not on:
+            self.reset()
+            return
+        self.ratio = None if voltage < 1 else current/voltage
+        if self.ratio is None:
+            self.samples.clear(); self.since = None
+            self.change = None
+            return
+        if self.reference is None:
+            if not settled or current < D("0.1"):
+                self.samples.clear()
+                return
+            if self.samples and now-self.samples[-1][0] < 1:
+                return
+            self.samples.append((now, self.ratio, voltage, current))
+            if len(self.samples) >= 5 and now-self.samples[0][0] >= 5:
+                values = [x[1] for x in self.samples]
+                centre = median(values)
+                stable = all((max(row[n] for row in self.samples)-min(row[n] for row in self.samples))/median(row[n] for row in self.samples) <= D("0.05") for n in (2,3))
+                if centre > 0 and stable and (max(values)-min(values))/centre <= D("0.05"):
+                    self.reference = centre
+                else:
+                    self.samples.popleft()
+            return
+        self.change = (self.ratio/self.reference-1)*100
+        if abs(self.change) > self.threshold:
+            if self.since is None: self.since = now
+            if now-self.since >= 3:
+                self.warning = (f"Load changed {self.change:+.1f}% from reference (I/U). "
+                                "Check voltage, current and furnace conditions. Advisory only.")
+        elif abs(self.change) < self.threshold/2:
+            self.since = None
+            self.warning = ""
+        else:
+            self.since = None
+
+
+class UdcGeneratorRuntime(GeneratorRuntime):
+    """Legacy-style nested feedback with explicit limits and feedback-loss trips."""
+    def __init__(self, generator, *, maximum_power=5, maximum_voltage=5,
+                 load_warning_percent=30, recording_health=None, **kwargs):
+        super().__init__(generator, **kwargs)
+        self.maximum_power = D(str(maximum_power))
+        self.maximum_voltage = D(str(maximum_voltage))
+        if not all(v.is_finite() and 0 < v <= 100 for v in (self.maximum_power,self.maximum_voltage)):
+            raise ValueError("Power and UDC ceilings must be greater than zero and at most 100")
+        self.load = LoadMonitor(load_warning_percent)
+        self.recording_health = recording_health
+        self._active = False
+        self._target = D(0)
+        self._working = D(0)
+        self._slope = D(1)
+        self._last_time = None
+        self._last_snapshot = None
+        self._last_received = None
+        self._ramping = False
+
+    def enable_output(self):
+        # A duplicate click is a rejected request, not a failed ON transition.
+        # Only enter the enable/trip sequence after confirming the precondition.
+        if not self._manage_output:
+            raise ValueError("Generator controls are locked")
+        if self._active or self._was_output_on or self.generator.read_operating_state() is not OperatingState.OFF:
+            raise ValueError("Output already enabled or awaiting feedback. Use the existing controls.")
+        if self.generator.read_power_setpoint_percent().raw != 0:
+            raise ValueError("Enable requires a zero setpoint")
+        self._active = self._ramping = False
+        self._last_time = None
+        self._target = self._working = D(0)
+        self.load.reset()
+        try:
+            # This path is only reached from explicit, confirmed Enable output.
+            if self.generator.read_regulation_mode() is not RegulationMode.UDC:
+                self.generator.set_regulation_mode(RegulationMode.UDC)
+            self.generator.enable_output(required_mode=RegulationMode.UDC)
+        except Exception as error:
+            self._trip(f"UDC output enable not confirmed: {error}")
+            raise
+        self.output_interlock = ""
+        self._was_output_on = True
+        self._trip_stop_attempted = False
+
+    def disable_output(self):
+        if not self._manage_output:
+            raise ValueError("Generator controls are locked")
+        self._active = self._ramping = False
+        self._was_output_on = False
+        self._target = self._working = D(0)
+        self._last_time = None
+        self.load.reset()
+        try:
+            self.generator.disable_output()
+            if self.generator.read_regulation_mode() is RegulationMode.PDC:
+                self.generator.set_power_setpoint_percent(0)
+            else:
+                self.generator.set_voltage_setpoint_percent(0)
+        except Exception as error:
+            self.output_interlock = f"UDC OFF / zero voltage not confirmed: {error}"
+            raise
+
+    def _trip(self, reason):
+        self._active = self._ramping = False
+        super()._trip(reason)
+
+    def start_ramp(self, target_percent, slope_percent_per_hour):
+        target, slope = D(str(target_percent)), D(str(slope_percent_per_hour))
+        if not target.is_finite() or not 0 <= target <= self.maximum_power:
+            raise ValueError(f"Requested power indicator must be 0–{self.maximum_power}%")
+        if not slope.is_finite() or slope <= 0:
+            raise ValueError("Ramp slope must be positive")
+        if not self._manage_output:
+            raise ValueError("Generator controls are locked")
+        # Validate a fresh acquisition without advancing the previous request.
+        # Publish this acquisition once even if the request is subsequently rejected.
+        try:
+            snapshot = self._poll_checked(advance=False)
+            if self.on_command_sample is not None:
+                self.on_command_sample(snapshot)
+        except Exception as error:
+            self._trip(f"Generator feedback / ramp failed: {error}")
+            raise
+        if snapshot.selected_mode is not RegulationMode.UDC:
+            raise ValueError("Select UDC using explicit Enable output before a power ramp")
+        if target == 0 and snapshot.operating_state is OperatingState.OFF:
+            self.generator.set_voltage_setpoint_percent(0)
+            self._working = self._target = D(0)
+            self._active = self._ramping = False
+            return target
+        if self.output_interlock:
+            raise ValueError(self.output_interlock)
+        if snapshot.operating_state is not OperatingState.ON or not snapshot.switching_on:
+            raise ValueError("Enable output at zero before starting the UDC power ramp")
+        if not snapshot.ready or snapshot.remote_label not in {"RS232", "RS485"}:
+            raise ValueError("A ready generator in serial remote control is required")
+        if self.recording_health and self.recording_health():
+            raise ValueError("Resolve the recording fault before starting a ramp")
+        if not self._active:
+            self._working = snapshot.calculated_power_percent
+        self._target, self._slope = target, slope
+        self._active = True
+        self._ramping = self._working != target
+        self._was_output_on = True
+        return target
+
+    def cancel_ramp(self):
+        # Hold freezes requested power, while voltage feedback continues.
+        self._target = self._working
+        self._ramping = False
+        self._ramp = None
+
+    def reset_load_reference(self):
+        snap = self._last_snapshot
+        if (snap is None or self._last_received is None or
+                self._monotonic()-self._last_received > 3 or self._ramping or
+                snap.operating_state is not OperatingState.ON or self.output_interlock or
+                snap.voltage_percent < 1 or snap.current_percent < D("0.1")):
+            raise ValueError("A fresh, steady output above the low-signal range is required")
+        self.load.reset()
+        return "Load reference cleared; a new reference needs at least five seconds of stable output"
+
+    def _poll_checked(self, *, advance=True):
+        started = self._monotonic()
+        previous = self._last_time if self._active else None
+        deadline = (min(previous, started) if previous is not None else started) + 3
+        faults = self.generator.read_fault_summary()
+        mode = self.generator.read_regulation_mode()
+        operating = self.generator.read_operating_state()
+        status = self.generator.read_status()
+        nominal = self.generator.read_power_setpoint_percent()  # UDC when selected
+        pdc = self.generator.read_actual_power_percent()
+        voltage = self.generator.read_actual_voltage_percent()
+        current = self.generator.read_actual_current_percent()
+        now = self._monotonic()
+        # E7/E8 once per worker acquisition; reject invalid or old pairs before use.
+        for reading in (voltage,current,pdc,nominal):
+            if not reading.percent.is_finite() or not 0 <= reading.percent <= 100:
+                raise ValueError("Invalid generator feedback")
+            if not 0 <= (datetime.now(timezone.utc)-reading.received_at).total_seconds() <= 3:
+                raise ValueError("Stale generator feedback")
+        if abs((voltage.received_at-current.received_at).total_seconds()) > 2:
+            raise ValueError("Voltage/current feedback acquisition gap is too large")
+        measured = voltage.percent*current.percent/100
+        on = operating is OperatingState.ON and status.switching_on
+        if faults.count or faults.fault_number:
+            self._trip(f"Generator fault {faults.function_number}/{faults.fault_number:02d}")
+        elif self._was_output_on and not on:
+            self._trip("Generator power output stopped unexpectedly")
+        elif (self._active or self._was_output_on) and (mode is not RegulationMode.UDC or
+                status.remote_control_mode is None or status.remote_control_mode.name not in {"RS232","RS485"}):
+            self._trip("Generator regulation / remote-control mode changed")
+        elif self._active and not status.circuit_ready:
+            self._trip("Generator no longer reports circuit ready")
+        elif self._active and self.recording_health and self.recording_health():
+            self._trip("Recording fault during UDC power control")
+        elif self._active and (measured > self.maximum_power or pdc.percent > self.maximum_power):
+            self._trip("Measured power exceeds the configured power ceiling")
+        if now > deadline:
+            if self._active or self._was_output_on:
+                self._trip("UDC feedback cycle interrupted")
+            elif not advance:
+                raise ValueError("Generator feedback took too long to start a ramp")
+        note = ""
+        if advance and self._active and on and not self.output_interlock:
+            dt = D(str(max(0, now-(self._last_time if self._last_time is not None else now))))
+            # Same coarse/fine approach as legacy, elapsed-time based for scheduler drift.
+            if self._ramping:
+                gap = abs(self._target-self._working)
+                if gap <= D("0.01"):
+                    self._working = self._target
+                else:
+                    rate = self._slope/3600
+                    if gap <= self._slope/1800: rate /= 10
+                    step = min(gap,rate*dt)
+                    self._working += step if self._target > self._working else -step
+                self._ramping = self._working != self._target
+            error = self._working-measured
+            request = nominal.percent
+            if self._working == 0 and not self._ramping:
+                request = D(0)
+            elif abs(error) > D("0.01"):
+                step = max(-dt,min(dt,D(3)*error*dt))
+                request += step
+            # Quantized voltage ceiling is independent of requested power ceiling.
+            max_raw = int((self.maximum_voltage*self.generator.scale.maximum_raw/100).to_integral_value(rounding=ROUND_FLOOR))
+            request = max(D(0),min(self.generator.scale.raw_to_percent(max_raw),request))
+            if request == self.generator.scale.raw_to_percent(max_raw) and error > D("0.01"):
+                note = "UDC voltage ceiling reached; requested power may not be attainable"
+            if self.generator.scale.percent_to_raw(request) != nominal.raw:
+                def check_write():
+                    # Called inside the driver after any serial setup and mode reads.
+                    if self.recording_health and self.recording_health():
+                        raise ValueError("Recording fault before UDC write")
+                    if self._monotonic() > deadline:
+                        raise ValueError("UDC feedback cycle interrupted before voltage write")
+                nominal = self.generator.set_voltage_setpoint_percent(request, before_write=check_write)
+        self._last_time = now
+        self.load.update(now,voltage.percent,current.percent,on=on and not self.output_interlock,
+                         settled=not self._ramping)
+        if self.output_interlock:
+            operating = self.generator.read_operating_state()
+            status = self.generator.read_status()
+        # Observing an already-running generator never claims its output.
+        # Only a confirmed Enable or an accepted ramp sets _was_output_on.
+        snapshot = GeneratorSnapshot(mode,operating,nominal.percent,pdc.percent,
+            status.remote_control_mode.name if status.remote_control_mode else "UNKNOWN",
+            status.circuit_ready,status.switching_on,status.contactor_on,
+            faults.count,faults.fault_number,self._ramping,self._target if self._active else None,
+            fault_function=faults.function_number,output_interlock=self.output_interlock,
+            working_power_percent=self._working if self._active else measured,
+            calculated_power_percent=measured,voltage_percent=voltage.percent,current_percent=current.percent,
+            load_ratio=self.load.ratio,load_reference=self.load.reference,
+            load_change_percent=self.load.change,load_warning=self.load.warning,control_note=note,
+            voltage_acquired_at=voltage.received_at,current_acquired_at=current.received_at,
+            pdc_acquired_at=pdc.received_at,nominal_acquired_at=nominal.received_at,
+            power_basis="U_percent*I_percent/100")
+        self._last_snapshot,self._last_received = snapshot,now
+        return snapshot

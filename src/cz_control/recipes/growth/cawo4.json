@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "cawo4-legacy",
+  "name": "Calcium tungstate · legacy profile",
+  "formula": "CaWO4",
+  "density_g_cm3": 6.06,
+  "reference_crucible_diameter_mm": 50,
+  "neck_diameter_mm": 6,
+  "neck_length_mm": 21,
+  "body_diameter_mm": 25,
+  "body_length_mm": 54.6,
+  "shoulder_half_angle_deg": 20,
+  "tail_half_angle_deg": 35,
+  "tail_end_diameter_mm": 0,
+  "pulling_speed_mm_h": 0.7,
+  "rotation_rpm": 10,
+  "recorded_crucibles_mm": [50, 40],
+  "source_note": "Reconstructed from supplied legacy recipe photographs. Body length follows 78 h × 0.7 mm/h = 54.6 mm, rather than the inconsistent printed 54.8 mm. The recorded 40 mm durations imply uniform 0.8 linear scaling. A 35 mm case is an extrapolation, not a recorded run. Lengths use the nominal pull-travel convention; melt-level/interface motion is not corrected."
+}

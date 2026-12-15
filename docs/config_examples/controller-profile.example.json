@@ -1,0 +1,115 @@
+{
+  "schema_version": 2,
+  "implementation_status": "design example only; physical growth feedback is not implemented or enabled",
+  "profile": {
+    "id": "REPLACE_WITH_PROFILE_ID",
+    "revision": 1,
+    "created_utc": "REPLACE_WITH_TIMESTAMP",
+    "author": "REPLACE_WITH_AUTHOR",
+    "approved": false,
+    "approved_by": null,
+    "notes": "Draft only; numerical controller gains are intentionally unset."
+  },
+  "equipment": {
+    "furnace_id": "REPLACE_WITH_FURNACE_ID",
+    "balance_measures": "crystal/seed/pull shaft",
+    "crystal_equivalent_mass_sign": 1,
+    "increasing_power_reduces_growth_rate": null
+  },
+  "mass_reference": {
+    "capture": "instantaneous fresh balance reading at explicitly confirmed growth Start",
+    "preserve_original_baseline": true,
+    "fixed_contact_offset_g": null
+  },
+  "generator": {
+    "regulation_mode": "UDC",
+    "power_basis": "U_percent*I_percent/100",
+    "nominal_setpoint_quantity": "voltage_percent",
+    "pdc_readback": "separate normalization; never substitute for the U*I indicator",
+    "writer": "existing session generator worker only",
+    "physical_growth_enabled": false,
+    "maximum_voltage_percent": null
+  },
+  "material": {
+    "name": "REPLACE_WITH_MATERIAL",
+    "density_g_per_mm3": null,
+    "density_reference": null
+  },
+  "geometry": {
+    "axial_reference": "z=0 at reviewed seed reference",
+    "points": [
+      {
+        "name": "start",
+        "z_mm": 0.0,
+        "diameter_mm": null,
+        "translation_mm_per_min": null
+      },
+      {
+        "name": "body_start",
+        "z_mm": null,
+        "diameter_mm": null,
+        "translation_mm_per_min": null
+      }
+    ]
+  },
+  "estimator": {
+    "sample_period_seconds": 0.5,
+    "planned_readings_per_second": 2.0,
+    "mass_rate_window_seconds": 30.0,
+    "pre_smoothing_seconds": 0.0,
+    "window_validated_on_this_furnace": false,
+    "maximum_data_age_seconds": null,
+    "maximum_fit_residual_g": null
+  },
+  "outer_mass_pi": {
+    "enabled": false,
+    "integral_time_unit": "seconds",
+    "output_unit": "g/hour",
+    "kp_mass_rate_per_g": null,
+    "ki_mass_rate_per_g_second": null,
+    "maximum_mass_rate_trim_g_per_hour": null
+  },
+  "inner_mass_rate_pi": {
+    "enabled": false,
+    "integral_time_unit": "seconds",
+    "output_unit": "power indicator percentage points",
+    "kp_percent_per_g_per_hour": null,
+    "ki_percent_per_g_per_hour_second": null,
+    "kd": 0.0,
+    "maximum_power_correction_percent": null
+  },
+  "power": {
+    "basis": "U_percent*I_percent/100",
+    "minimum_percent": null,
+    "maximum_percent": null,
+    "maximum_ramp_percent_per_hour": null,
+    "feedforward_points": []
+  },
+  "electrical_power_feedback": {
+    "implemented_for_manual_ramps": true,
+    "validated_on_this_furnace": false,
+    "gain_per_second": 3.0,
+    "power_deadband_percentage_points": 0.01,
+    "maximum_voltage_change_percentage_points_per_second": 1.0,
+    "working_reference": "ramp toward the target; Hold freezes this reference while voltage feedback continues"
+  },
+  "load_advisory": {
+    "quantity": "I_percent/U_percent",
+    "relative_threshold_percent": 30,
+    "persistence_seconds": 3,
+    "action": "inline warning and transition log only",
+    "interrupts_control": false
+  },
+  "gain_schedule": {
+    "enabled": false,
+    "transition_blend_mm": null,
+    "regions": []
+  },
+  "supervisor": {
+    "attachment_detection_enabled": false,
+    "minimum_expected_growth_g_per_hour": null,
+    "attachment_suspect_delay_seconds": null,
+    "maximum_balance_gap_seconds": null,
+    "recovery_policy": "operator_required"
+  }
+}

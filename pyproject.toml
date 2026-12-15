@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cz-control"
+version = "0.1.0"
+description = "Control software for a Czochralski crystal-growth furnace"
+requires-python = ">=3.12"
+dependencies = [
+  "pyserial>=3.5",
+  "psutil>=5.9",
+  "periodictable>=2.1,<3",
+  "reportlab>=4.2,<5",
+  "tzlocal>=5.2,<6",
+  "tzdata>=2025.1",
+]
+
+[project.scripts]
+cz-balance = "cz_control.devices.balance.cli:main"
+cz-generator = "cz_control.devices.generator.cli:main"
+cz-rotation = "cz_control.devices.rotation.cli:main"
+cz-translation = "cz_control.devices.translation.cli:main"
+cz-control-gui = "cz_control.gui.cli:main"
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+pythonpath = ["src"]
+timeout = 10
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cz_control = ["recipes/growth/*.json", "gui/assets/*.png", "gui/assets/*.ico", "gui/assets/*.icns"]

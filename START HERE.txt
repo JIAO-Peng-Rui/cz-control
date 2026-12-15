@@ -1,0 +1,24 @@
+CZ apple design — independent GUI preview
+
+OPEN: Double-click “CZ apple design.app” in this folder.
+Starts in simulation; automatic device detection is disabled for this edition.
+Use the visible Connections button only when you intentionally want to connect.
+Do not connect two copies of CZ Control to the same instruments at once.
+
+WORKSPACES: use the sidebar or Command+1 / Command+2 / Command+3.
+On Windows use Control instead of Command.
+The app reads the display size and usable desktop at startup and chooses a fixed
+window size. Edge resizing and maximise are disabled. Manual setup measures
+the four instrument cards. The log moves below the chart when space is tight.
+On shorter displays, use the Power & balance and Motion tabs. Switching views
+keeps monitoring active. The header shows generator output and feedback age.
+A stale reading or an unconfirmed shutdown needs attention.
+
+REMOVE: Quit this edition, then move this entire “CZ apple design” folder
+into the Trash. This also removes the preview’s local settings and recordings,
+so export anything you want to keep first. The original CZ Control is separate.
+No package installation or desktop shortcut was added.
+
+The Mac launcher uses the existing cz-control Python environment on this Mac.
+This folder is a source preview, not a self-contained distributable to other PCs.
+Read docs/apple-design-review.md for changes and verification details.
