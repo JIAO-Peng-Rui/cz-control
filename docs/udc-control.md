@@ -120,6 +120,8 @@ No automatic fault reset or cooling-interlock bypass is introduced.
 
 ## Power supply cooling flow (51950)
 
+Open **Session → Recording Details… → Cooling trips · 51950** to see a timestamp list for the current or a saved run. Select a period or press **Refresh** to read the latest committed events. Each row represents one detected episode. The display shows the newest 200 entries in the selected period, with acquisition times in UTC and the last usable UDC sample. The recording retains all committed events. Actual power uses the UDC voltage/current indicator. Missing prior values appear as dashes. This history cannot issue commands or change the current target.
+
 The generator worker checks the fault summary before the remaining feedback reads on every poll, including during Hold, across workspace changes and after output is interrupted. The normal polling interval is one second. This is supervisory monitoring. A fault that appears and disappears between polls may be missed.
 
 The supplied TRUMPF TruHeat MF manual A 05-0128-00.BEN-001-08 identifies function 519, fault 50 as power supply cooling water (p. 108). Water 1 is flow in the power supply unit (p. 115). The RS232 fault summary is not a continuous Water 1 measurement. The reset command clears all pending faults (pp. 137, 144). A recovered reading from the suspect sensor cannot independently establish cooling.

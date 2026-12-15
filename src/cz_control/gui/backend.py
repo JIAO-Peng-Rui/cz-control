@@ -635,6 +635,23 @@ def read_recorded_history(path,channel,*,start_s=0.,end_s=None,max_points=2000):
         return tuple(rows)
 
 
+COOLING_HISTORY_LIMIT = 200
+
+
+def read_cooling_trips(path, *, start_s, end_s):
+    """Return recorded trip events newest first, independent of plot sampling."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=3)) as connection:
+        rows = connection.execute("""
+            SELECT utc, payload_json FROM events
+            WHERE device='generator' AND kind='cooling_trip' AND elapsed_s BETWEEN ? AND ?
+            ORDER BY sequence DESC LIMIT ?
+        """, (start_s, end_s, COOLING_HISTORY_LIMIT + 1))
+        events = tuple((datetime.fromisoformat(utc), json.loads(payload))
+                       for utc, payload in rows.fetchmany(COOLING_HISTORY_LIMIT))
+        return events, rows.fetchone() is not None
+
+
 def read_recording_summary(path):
     with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as connection:
         metadata={key:json.loads(value) for key,value in connection.execute("SELECT key,value FROM metadata")}

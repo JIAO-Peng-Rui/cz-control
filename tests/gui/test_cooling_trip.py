@@ -12,6 +12,7 @@ from cz_control.devices.generator import FaultSummary, OperatingState, Regulatio
 from cz_control.gui.alignment_safety import AlignmentGuard
 from cz_control.gui.backend import SessionBackend
 from cz_control.gui.generator_controls import cooling_trip_message, generator_interlock_message, generator_summary
+from cz_control.gui.recording_view import cooling_history
 from cz_control.gui.runtime import DeviceEvent, DeviceWorker, GeneratorReviewRequired
 from cz_control.gui.udc_runtime import UdcGeneratorRuntime
 
@@ -91,6 +92,11 @@ def test_trip_persists_once_before_readback_failure_without_an_open_view(tmp_pat
     assert saved["previous"]["setpoint_percent"] == str(previous.setpoint_percent)
     assert saved["target_percent"] == "4" and Decimal(saved["working_percent"]) == 1
     assert saved["ramping"] and saved["slope_percent_per_hour"] == "3600"
+    history, description = cooling_history(session.recorder.path, 0, 10)
+    assert len(history) == 1 and "Recorded events" in description
+    assert history[0][0] == trip.received_at.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    assert history[0][1:] == ("1", "Ramping", f"{previous.setpoint_percent:.3f}",
+                             f"{previous.calculated_power_percent:.3f}", "1.000", "4.000", "3600.000")
 
 
 def test_monitor_only_observes_output_loss_without_writes_or_stale_replay():
