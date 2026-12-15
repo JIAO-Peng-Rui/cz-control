@@ -27,7 +27,8 @@ folder remains separate. The original workstation keeps the hashes of the
   headings and metrics. Body 13 pt, supporting text 12 pt, inputs 14 pt, section
   labels 15 pt bold, headings 21 pt bold, main numeric readings 23 pt bold.
   The reaction equation is 20 pt bold to fit a narrower pane.
-- The window uses actual screen dimensions and Tk window-manager usable limits at startup. Edge resizing and maximise are disabled only after the requested geometry is realised. The trend and instrument grid share their bottom edge; remaining height goes to the session log. Short displays use Power & balance / Motion tabs, Charge / Start tabs, and Profile / Stage table tabs. No page scrollbars or font shrinking are used.
+- The window uses screen dimensions and the window manager's limits at startup. The Windows taskbar allowance reduces client height without changing the chosen width or workspace navigation. Edge resizing and maximise are disabled after the window reaches its requested size.
+- Manual setup keeps both instrument rows together by using less vertical padding on Windows and placing the log below the trend when needed. The log spans the full width when space permits. Power & balance / Motion tabs are reserved for displays where both rows cannot fit. The workstation check verifies that controls are visible after switching workspaces.
 - Motion: no added decorative animation, blur or transparency.
 
 ### Palette and measured contrast

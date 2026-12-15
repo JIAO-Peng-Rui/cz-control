@@ -968,9 +968,9 @@ class ControlDashboard(tk.Tk):
                 sticky="w",
                 padx=(0 if metric_column == 0 else 4, 4 if metric_column < 2 else 0),
             )
-        ttk.Label(card, textvariable=self.generator_detail, style="Muted.TLabel", font=SMALL_FONT, wraplength=420).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(5, 0)
-        )
+        detail = ttk.Label(card, textvariable=self.generator_detail, style="Muted.TLabel",
+                           font=SMALL_FONT, wraplength=420)
+        detail.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         inputs = ttk.Frame(card, style="Card.TFrame")
         spacing = 5 if getattr(self, "_short_setup", False) else 8
         inputs.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(spacing, 0))
@@ -999,8 +999,20 @@ class ControlDashboard(tk.Tk):
                                             command=self._disable_generator_output)
         self.output_off_button.grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=(6, 0))
         self.generator_safety_note = tk.StringVar(value="Enable at zero, then ramp. Hold fixes power; UDC feedback continues.")
-        ttk.Label(card, textvariable=self.generator_safety_note, style="Muted.TLabel", font=SMALL_FONT,
-                  wraplength=330).grid(row=5, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        note = ttk.Label(card, textvariable=self.generator_safety_note, style="Muted.TLabel",
+                         font=SMALL_FONT, wraplength=330)
+        note.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+        if sys.platform == "win32":
+            # Use the available card width for live readings and fault text.
+            # A fixed 330 px wrap can push the motion controls off the bottom.
+            def fit_message(event):
+                length = max(1, event.width - 4)
+                if int(event.widget.cget("wraplength")) != length:
+                    event.widget.configure(wraplength=length)
+
+            for label in (detail, note):
+                label.configure(width=1, wraplength=460)
+                label.bind("<Configure>", fit_message, add=True)
         self.load_reference_button = ttk.Button(buttons, text="Relearn normal load…", command=self._reset_load_reference)
         self.load_reference_button.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(5,0))
         self._gate(self.load_reference_button,"generator")
@@ -1078,7 +1090,8 @@ class ControlDashboard(tk.Tk):
         for value, label in (("manual", "Manual"), ("auto", "Auto"), ("step", "Step")):
             button = ttk.Radiobutton(selector, text=label, value=value,
                                      variable=self.translation_mode, command=self._translation_mode_changed,
-                                     style="Mode.TRadiobutton", width=6, takefocus=True)
+                                     style="Mode.TRadiobutton", width=0 if sys.platform == "win32" else 6,
+                                     takefocus=True)
             button.pack(side="left")
             self.translation_mode_buttons.append(button)
         ttk.Label(form, text="Speed (mm/min)", style="Muted.TLabel").grid(

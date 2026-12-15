@@ -26,6 +26,44 @@ def test_workstation_check_measures_the_mapped_content_above_taskbar(monkeypatch
         check.check_windows_clearance(app)
 
 
+def test_workstation_check_catches_a_hidden_card_and_stop_clipped_by_an_ancestor():
+    def frame(y, h, parent=None):
+        return SimpleNamespace(winfo_rootx=lambda: 0, winfo_rooty=lambda: y, master=parent,
+                               winfo_width=lambda: 100, winfo_height=lambda: h)
+
+    card = frame(100, 300)
+    form = frame(200, 220, card)
+    button = frame(360, 40, form)
+    button.cget = lambda option: "Stop"
+    button.winfo_ismapped = lambda: True
+    button.winfo_reqwidth = lambda: 100
+    button.winfo_reqheight = lambda: 40
+    check.check_visible_control(button)
+    button.winfo_rooty = lambda: 361
+    with pytest.raises(RuntimeError, match="Stop is clipped"):
+        check.check_visible_control(button)
+    button.winfo_ismapped = lambda: False
+    with pytest.raises(RuntimeError, match="Stop is hidden"):
+        check.check_visible_control(button)
+
+
+def test_full_hd_workstation_requires_both_rows_after_returning_to_setup(monkeypatch):
+    seen = []
+    monkeypatch.setattr(check, "check_visible_control", seen.append)
+    app = SimpleNamespace(
+        _switch_workspace=seen.append, update_idletasks=lambda: None,
+        winfo_width=lambda: 1600, winfo_height=lambda: 936, _manual_layout="beside",
+        ramp_button="Ramp", hold_button="Hold", output_off_button="OFF", tare_button="Tare",
+        translation_mode_buttons=("Manual", "Auto", "Step"), translation_stop_button="Stop",
+        rotation_stop_button="Safe stop",
+    )
+    check.check_manual_controls(app)
+    assert seen == ["setup", "Ramp", "Hold", "OFF", "Tare", "Manual", "Auto", "Step", "Stop", "Safe stop"]
+    app._manual_layout = "tabs"
+    with pytest.raises(RuntimeError, match="all four instruments"):
+        check.check_manual_controls(app)
+
+
 def test_check_ignores_saved_ports_and_cannot_build_real_devices(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("Workstation check tried to use a physical connection or setting")

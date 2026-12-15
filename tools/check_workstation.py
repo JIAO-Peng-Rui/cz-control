@@ -29,6 +29,40 @@ def check_windows_clearance(app):
         raise RuntimeError("The bottom of the dashboard extends beyond the Windows work area.")
 
 
+def check_visible_control(button):
+    """A button can be mapped but clipped by any of its parent frames."""
+    name = button.cget("text")
+    if not button.winfo_ismapped():
+        raise RuntimeError(f"Manual setup: {name} is hidden.")
+    x, y = button.winfo_rootx(), button.winfo_rooty()
+    w, h = button.winfo_width(), button.winfo_height()
+    if w < button.winfo_reqwidth() or h < button.winfo_reqheight():
+        raise RuntimeError(f"Manual setup: {name} is compressed to {w}x{h}.")
+    parent = button.master
+    while parent is not None:
+        dx, dy = x - parent.winfo_rootx(), y - parent.winfo_rooty()
+        if dx < 0 or dy < 0 or dx + w > parent.winfo_width() or dy + h > parent.winfo_height():
+            raise RuntimeError(f"Manual setup: {name} is clipped by its container.")
+        parent = parent.master
+
+
+def check_manual_controls(app):
+    """Check the rendered simulation after navigation without pressing any buttons."""
+    app._switch_workspace("setup")
+    app.update_idletasks()
+    rows = ((app.ramp_button, app.hold_button, app.output_off_button, app.tare_button),
+            (*app.translation_mode_buttons, app.translation_stop_button, app.rotation_stop_button))
+    if app._manual_layout == "tabs" and app.winfo_width() >= 1480 and app.winfo_height() >= 900:
+        raise RuntimeError("Manual setup: expected all four instruments together on this display.")
+    for index, buttons in enumerate(rows):
+        if app._manual_layout == "tabs":
+            app._manual_groups.select(index)
+            app.update_idletasks()
+        for button in buttons:
+            check_visible_control(button)
+    print(f"Manual setup: all four instruments checked, layout {app._manual_layout}")
+
+
 def simulated_workers(session):
     defaults = cli.build_parser().parse_args([])
     settings = cli.ConnectionSettings(translation_host="")
@@ -97,6 +131,7 @@ def exercise_dashboard(session, settings, workers, seconds):
             raise RuntimeError("The interface went more than one second without responding.")
         if sys.platform == "win32":
             check_windows_clearance(app)
+            check_manual_controls(app)
     finally:
         app.destroy()
 

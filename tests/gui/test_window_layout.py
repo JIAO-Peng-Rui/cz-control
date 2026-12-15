@@ -48,6 +48,16 @@ def test_windows_whole_frame_clears_work_area_edges(width, height, desktop):
         assert layout.sidebar and not layout.compact
 
 
+@pytest.mark.parametrize("width,height", [(1920, 1080), (1680, 1000), (1536, 864)])
+def test_windows_taskbar_adjustment_only_changes_height_and_position(width, height):
+    original = startup_layout(width, height)
+    desktop = WindowsDesktop(0, 0, width, height - 48, 64)
+    fitted = startup_layout(width, height, windows=desktop)
+    assert fitted.height == height - 144
+    assert (fitted.width, fitted.sidebar, fitted.compact) == (
+        original.width, original.sidebar, original.compact)
+
+
 def test_win32_work_area_is_converted_to_tk_coordinates(monkeypatch):
     import ctypes
     from types import SimpleNamespace

@@ -108,11 +108,13 @@ class AppleControlDashboard(ControlDashboard):
         self._sidebar.columnconfigure(0, weight=1)
         ttk.Label(self._sidebar, text="CZ", style="SidebarTitle.TLabel",
                   font=(BODY_FONT[0], 30, "bold"), foreground=TEAL).grid(row=0, column=0, sticky="w")
-        ttk.Label(self._sidebar, text="Growth Station", style="SidebarTitle.TLabel").grid(
+        ttk.Label(self._sidebar, text="Growth Station", style="SidebarTitle.TLabel", wraplength=150).grid(
             row=1, column=0, sticky="w", pady=(2, 4))
-        ttk.Label(self._sidebar, text="Apple design edition", style="Sidebar.TLabel").grid(
+        ttk.Label(self._sidebar, text="Apple design edition", style="Sidebar.TLabel", wraplength=150).grid(
             row=2, column=0, sticky="w", pady=(0, 30))
-        self._short_setup = self._layout.height < 920
+        # Spend less height on empty margins before giving up a row of cards.
+        # Windows has taller font metrics and an in-window menu bar.
+        self._short_setup = self._layout.height < (1000 if desktop is not None else 920)
         self._outer_padding = (20, 4, 20, 4) if self._short_setup else (20, 18, 20, 14)
         self._header_gap = 6 if self._short_setup else 18
         root = ttk.Frame(self._shell, padding=self._outer_padding)
@@ -153,12 +155,20 @@ class AppleControlDashboard(ControlDashboard):
         log = self._build_log(self._setup_page)
         log.grid(row=1, column=0, columnspan=2, sticky="nsew", pady=(12, 0))
         log.rowconfigure(1, weight=1)
-        self.log_text.configure(height=6, width=28)
+        # The log expands into the chart column. Its font's character width
+        # must not displace the rightmost controls on Windows.
+        self.log_text.configure(height=6, width=1 if desktop is not None else 28)
         self.log_text.grid_configure(sticky="nsew")
 
         # Measure once before starting workers. Both rows keep the same widgets
         # and callbacks in every layout. Reserve a live generator details line.
         self.update_idletasks()
+        # Translation uses a fixed slot to avoid jumping when the mode changes.
+        # Include the form's actual height so that Stop fits at Windows DPI.
+        form = self.translation_speed.master
+        if desktop is not None and form.winfo_reqheight() > self.translation_controls.winfo_reqheight():
+            self.translation_controls.configure(height=form.winfo_reqheight())
+            self.update_idletasks()
         for column in (0, 1):
             width = max(group.grid_slaves(row=0, column=column)[0].winfo_reqwidth()
                         for group in (power, motion)) + 4
@@ -170,10 +180,18 @@ class AppleControlDashboard(ControlDashboard):
         rows = power.winfo_reqheight() + motion.winfo_reqheight()
         self._manual_layout = manual_layout(available, rows, log.winfo_reqheight() + 12)
         if self._manual_layout == "tabs":
+            if desktop is not None:
+                # On a small laptop let the chart yield width before cutting
+                # off the right edge of the balance and rotation buttons.
+                self._setup_page.columnconfigure(0, minsize=220)
             groups = self._manual_groups = ttk.Notebook(controls)
+            controls.rowconfigure(0, weight=1)
             groups.grid(row=0, column=0, sticky="nsew")
             groups.add(power, text="Power & balance")
             groups.add(motion, text="Motion")
+            # The panels are siblings of the notebook. Windows can otherwise
+            # paint the notebook's empty client surface over its selected page.
+            groups.lower()
         else:
             power.grid(row=0, column=0, sticky="nsew")
             motion.grid(row=1, column=0, sticky="nsew")
@@ -212,11 +230,11 @@ class AppleControlDashboard(ControlDashboard):
                            "materials": "materials_workspace_button"}[mode], button)
         ttk.Separator(self._sidebar).grid(row=7, column=0, sticky="ew", pady=(24, 16))
         ttk.Label(self._sidebar, text="Independent preview\nSeparate settings & logs",
-                  style="Sidebar.TLabel", justify="left").grid(row=8, column=0, sticky="w")
+                  style="Sidebar.TLabel", justify="left", wraplength=150).grid(row=8, column=0, sticky="w")
         self._sidebar.rowconfigure(9, weight=1)
         ttk.Label(self._sidebar, text="⌘1  Setup\n⌘2  Growth\n⌘3  Material prep" if sys.platform == "darwin"
                   else "Ctrl+1  Setup\nCtrl+2  Growth\nCtrl+3  Material prep",
-                  style="Sidebar.TLabel", justify="left").grid(row=10, column=0, sticky="sw", pady=(18, 0))
+                  style="Sidebar.TLabel", justify="left", wraplength=150).grid(row=10, column=0, sticky="sw", pady=(18, 0))
 
     def _build_header(self, parent):
         header = ttk.Frame(parent)
@@ -234,7 +252,7 @@ class AppleControlDashboard(ControlDashboard):
         self.generator_header.pack(side="left", padx=(16, 0))
         if self._sidebar_visible:
             ttk.Label(titles, textvariable=self._workspace_subtitle, style="ToolbarSubtitle.TLabel",
-                      wraplength=290).pack(anchor="w", pady=(3, 0))
+                      wraplength=500 if sys.platform == "win32" else 290).pack(anchor="w", pady=(3, 0))
         self._compact_navigation = ttk.Frame(header)
         if not self._sidebar_visible:
             self._compact_navigation.grid(row=1, column=0, sticky="w", pady=(6, 0))

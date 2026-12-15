@@ -82,10 +82,7 @@ def startup_layout(screen_width: int, screen_height: int, *,
         left, y = windows.left, windows.top + 16
         screen_width = windows.width
     available_width = max(1, screen_width - 48)
-    # Tk geometry sizes the client area only. Leave 16 px above and below
-    # the complete Windows frame, in addition to the taskbar reservation.
-    available_height = max(1, windows.height - windows.decorations - 32
-                           if windows is not None else screen_height - 88)
+    available_height = max(1, screen_height - 88)
     # Tk's window-manager limits account for the actual usable desktop (Dock,
     # taskbar, title bar), which can be smaller than the full display extent.
     if maximum_width is not None and maximum_width > 200:
@@ -96,6 +93,10 @@ def startup_layout(screen_width: int, screen_height: int, *,
     width = min(1600, available_width, round(height * 1.8))
     sidebar = width >= 1480 and height >= 900
     compact = height < 900 or width - (184 if sidebar else 0) < 1240
+    # Apply the Windows frame allowance to the client height only. It must
+    # not narrow the window or switch the workspace/navigation layout.
+    if windows is not None:
+        height = min(height, max(1, windows.height - windows.decorations - 32))
     return StartupLayout(width, height, left + max(0, (screen_width-width)//2), y, sidebar, compact)
 
 

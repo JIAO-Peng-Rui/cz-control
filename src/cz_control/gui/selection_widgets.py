@@ -1,5 +1,6 @@
 """Rounded mode selectors using native ttk radio-button behaviour."""
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -32,7 +33,10 @@ def configure_mode_selector(style: ttk.Style, master: tk.Misc) -> tuple[tk.Photo
     style.element_create(
         "Mode.segment", "image", track,
         ("disabled", disabled), ("selected", "active", selected_hover),
-        ("selected", selected), ("active", hover), border=9, sticky="nsew",
+        ("selected", selected), ("active", hover), border=9,
+        # On Windows use the style's padding alone. The rounded image's
+        # slice border would otherwise add another 18 px to each segment.
+        padding=0 if sys.platform == "win32" else 9, sticky="nsew",
     )
     style.layout("Mode.TRadiobutton", [("Mode.segment", {
         "sticky": "nsew", "children": [("Radiobutton.padding", {
