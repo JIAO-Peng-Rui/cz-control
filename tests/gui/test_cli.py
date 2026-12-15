@@ -15,6 +15,15 @@ def isolated_recordings(monkeypatch,tmp_path):
     monkeypatch.setattr(cli,"default_recording_directory",lambda:tmp_path/"recordings")
 
 
+def test_help_prints_percentage_units_without_opening_a_session(capsys):
+    with pytest.raises(SystemExit) as result:
+        cli.build_parser().parse_args(["--help"])
+    assert result.value.code == 0
+    usage = " ".join(capsys.readouterr().out.split())
+    assert "UDC voltage ceiling (%)" in usage
+    assert "Sustained I/U change from reference (%)" in usage
+
+
 def test_current_translation_range_is_fixed_in_gui_defaults() -> None:
     settings = ConnectionSettings()
 

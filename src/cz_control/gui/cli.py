@@ -84,8 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=Decimal("5"),
         help="hard GUI/driver power ceiling in percent (default: 5)",
     )
-    parser.add_argument("--max-voltage", type=_decimal, default=Decimal("5"), help="UDC voltage ceiling (%)")
-    parser.add_argument("--load-warning", type=_decimal, default=Decimal("30"), help="Sustained I/U change from reference (%)")
+    parser.add_argument("--max-voltage", type=_decimal, default=Decimal("5"), help="UDC voltage ceiling (%%)")
+    parser.add_argument("--load-warning", type=_decimal, default=Decimal("30"), help="Sustained I/U change from reference (%%)")
     parser.add_argument("--setpoint-scale", type=int, default=4095)
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--balance-interval", type=float, default=PLANNED_GROWTH_SAMPLING.sample_period_seconds,
