@@ -1,7 +1,7 @@
 # CZ Control · Apple design
 
-**Windows lab PC** — [Set up the testing checkout and receive updates](docs/windows-lab.md).
-The shortcut opens the code from the same folder after each pull.
+**Windows lab PC** — [Install the offline update ZIP and roll back if needed](docs/windows-lab.md).
+The managed shortcut follows the selected version without a GitHub login.
 Automatic mass-based regulation on physical equipment is disabled in this preview.
 
 ## Apple design UDC control update — 9 December 2026

@@ -10,7 +10,7 @@ from decimal import Decimal, ROUND_FLOOR
 from statistics import median
 
 from cz_control.devices.generator import OperatingState, RegulationMode
-from .runtime import GeneratorRuntime, GeneratorSnapshot
+from .runtime import DeviceEvent, GeneratorRuntime, GeneratorSnapshot
 
 D = Decimal
 
@@ -88,6 +88,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         self._last_snapshot = None
         self._last_received = None
         self._ramping = False
+        self._cooling_active = self._cooling_review = False
 
     def enable_output(self):
         # A duplicate click is a rejected request, not a failed ON transition.
@@ -98,6 +99,11 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             raise ValueError("Output already enabled or awaiting feedback. Use the existing controls.")
         if self.generator.read_power_setpoint_percent().raw != 0:
             raise ValueError("Enable requires a zero setpoint")
+        if self._cooling_review:
+            faults = self.generator.read_fault_summary()
+            if faults.count or faults.fault_number:
+                self._check_faults(faults)
+                raise ValueError("Cooling review required. Resolve all generator faults before enabling.")
         self._active = self._ramping = False
         self._last_time = None
         self._target = self._working = D(0)
@@ -111,6 +117,8 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             self._trip(f"UDC output enable not confirmed: {error}")
             raise
         self.output_interlock = ""
+        self._last_snapshot = self._last_received = None
+        self._cooling_active = self._cooling_review = False
         self._was_output_on = True
         self._trip_stop_attempted = False
 
@@ -119,6 +127,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             raise ValueError("Generator controls are locked")
         self._active = self._ramping = False
         self._was_output_on = False
+        self._last_snapshot = self._last_received = None
         self._target = self._working = D(0)
         self._last_time = None
         self.load.reset()
@@ -135,6 +144,46 @@ class UdcGeneratorRuntime(GeneratorRuntime):
     def _trip(self, reason):
         self._active = self._ramping = False
         super()._trip(reason)
+
+    def _check_faults(self, faults):
+        """React before a subsequent feedback read can time out or hide a trip."""
+        cooling = (faults.function_number, faults.fault_number) == (519, 50)
+        first = cooling and not self._cooling_active
+        self._cooling_active = cooling
+        if not (faults.count or faults.fault_number):
+            return
+        reason = f"Generator fault {faults.function_number}/{faults.fault_number:02d}"
+        if cooling:
+            self._cooling_review = True
+            reason += " (power supply cooling flow)"
+        if not first or self.on_cooling_trip is None:
+            self._trip(reason)
+            return
+        now = self._monotonic()
+        previous = self._last_snapshot
+        # Stop first, even if a malformed timestamp prevents a later comparison.
+        eligible = not self.output_interlock
+        active, ramping = self._active, self._ramping
+        target, working, slope = self._target, self._working, self._slope
+        self._trip(reason)
+        age = None if self._last_received is None else now - self._last_received
+        usable = (eligible and previous is not None and age is not None and 0 <= age <= 3
+                  and previous.selected_mode is RegulationMode.UDC
+                  and previous.operating_state is OperatingState.ON and previous.switching_on
+                  and previous.ready and not previous.fault_count and not previous.fault_number
+                  and all(stamp is not None and 0 <= (faults.received_at - stamp).total_seconds() <= 3
+                          for stamp in (previous.nominal_acquired_at, previous.voltage_acquired_at,
+                                        previous.current_acquired_at, previous.pdc_acquired_at))
+                  and not previous.output_interlock)
+        controlled = usable and active
+        data = {
+            "fault": faults, "previous_age_s": age, "previous": previous if usable else None,
+            "target_percent": target if controlled else None,
+            "working_percent": working if controlled else None,
+            "slope_percent_per_hour": slope if controlled else None,
+            "ramping": ramping if controlled else None, "interlock": self.output_interlock,
+        }
+        self.on_cooling_trip(DeviceEvent("generator", "cooling_trip", data, faults.received_at, now))
 
     def start_ramp(self, target_percent, slope_percent_per_hour):
         target, slope = D(str(target_percent)), D(str(slope_percent_per_hour))
@@ -197,6 +246,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         previous = self._last_time if self._active else None
         deadline = (min(previous, started) if previous is not None else started) + 3
         faults = self.generator.read_fault_summary()
+        self._check_faults(faults)
         mode = self.generator.read_regulation_mode()
         operating = self.generator.read_operating_state()
         status = self.generator.read_status()
@@ -215,9 +265,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             raise ValueError("Voltage/current feedback acquisition gap is too large")
         measured = voltage.percent*current.percent/100
         on = operating is OperatingState.ON and status.switching_on
-        if faults.count or faults.fault_number:
-            self._trip(f"Generator fault {faults.function_number}/{faults.fault_number:02d}")
-        elif self._was_output_on and not on:
+        if self._was_output_on and not on:
             self._trip("Generator power output stopped unexpectedly")
         elif (self._active or self._was_output_on) and (mode is not RegulationMode.UDC or
                 status.remote_control_mode is None or status.remote_control_mode.name not in {"RS232","RS485"}):
@@ -286,6 +334,6 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             load_change_percent=self.load.change,load_warning=self.load.warning,control_note=note,
             voltage_acquired_at=voltage.received_at,current_acquired_at=current.received_at,
             pdc_acquired_at=pdc.received_at,nominal_acquired_at=nominal.received_at,
-            power_basis="U_percent*I_percent/100")
+            power_basis="U_percent*I_percent/100", cooling_review_required=self._cooling_review)
         self._last_snapshot,self._last_received = snapshot,now
         return snapshot

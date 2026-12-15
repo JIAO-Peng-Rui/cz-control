@@ -1,7 +1,7 @@
 CZ apple design — independent GUI preview
 
 WINDOWS TESTING
-Follow docs/windows-lab.md for the initial setup and GitHub Desktop updates.
+Follow docs/windows-lab.md for offline ZIP updates without a GitHub login.
 Keep this testing checkout separate from the current lab installation.
 Automatic mass-based growth regulation on equipment is disabled.
 

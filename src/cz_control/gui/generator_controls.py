@@ -45,11 +45,29 @@ def target_preview(value, maximum=100) -> str:
         return str(error)
 
 
+def cooling_trip_message(data):
+    """Render the saved pre-trip sample without restoring any inputs."""
+    header = "51950 · Check power supply cooling flow."
+    previous = data["previous"]
+    if previous is None:
+        return f"{header} No recent healthy UDC sample."
+    message = (f"{header} Previous sample {data['previous_age_s']:.2f} s earlier"
+               f" · UDC request {previous.setpoint_percent:.3f}%"
+               f" · actual power {previous.actual_control_power_percent:.3f}%")
+    if data["target_percent"] is not None:
+        message += (f" · working {data['working_percent']:.3f}%"
+                    f" · target {data['target_percent']:.3f}%"
+                    f" · {'ramping' if data['ramping'] else 'holding'}")
+    return message
+
+
 def generator_summary(last, state, now, *, configured, display_failed=False):
     """Return shared header text, colour and eligibility for zero-setpoint Enable."""
     from .theme import AMBER, GREEN, MUTED, RED
     if not configured:
         return "Generator · disconnected", MUTED, False
+    if state is not None and state.kind == "cooling_trip":
+        return "Generator · COOLING 51950", RED, False
     if last is None:
         if state is not None and state.kind == "error":
             return "Generator · no feedback", RED, False
@@ -62,6 +80,10 @@ def generator_summary(last, state, now, *, configured, display_failed=False):
         return "Generator · display error", RED, False
     if sample.fault_count or sample.fault_number:
         status = f"FAULT {sample.fault_function}{sample.fault_number:02d}"
+        if (sample.fault_function, sample.fault_number) == (519, 50):
+            status = "COOLING 51950"
+    elif sample.cooling_review_required:
+        status = "REVIEW 51950"
     elif sample.output_interlock:
         status = "REVIEW"
     else:

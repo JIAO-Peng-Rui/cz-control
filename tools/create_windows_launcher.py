@@ -41,6 +41,8 @@ def launcher_configuration(destination=None,python=None,project=None):
     pythonw=python if python.name.lower()=="pythonw.exe" else python.with_name("pythonw.exe")
     if not pythonw.is_file():raise ValueError("pythonw.exe is missing; activate the Windows cz-control Conda environment first")
     script=project/"tools"/"windows_launch.pyw"
+    if project.parent.name == "versions" and (project.parent.parent/".cz-testing").is_file():
+        script=project.parent.parent/"launch.py"
     icon=project/"src"/"cz_control"/"gui"/"assets"/"cz-control.ico"
     if not script.is_file() or not icon.is_file():raise ValueError("Copy the complete project, including tools and icon assets")
     target=None

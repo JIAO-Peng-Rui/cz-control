@@ -46,7 +46,7 @@ from .materials_workspace import MaterialsWorkspace
 from .growth_workspace import GrowthWorkspace
 from .backend import SessionBackend, StatusMailbox
 from .rotation_widgets import RotationIndicator
-from .generator_controls import percent_target
+from .generator_controls import cooling_trip_message, percent_target
 from .recording_view import RecordingHistory
 from .growth_display import GrowthDashboard
 from .theme import (
@@ -2297,6 +2297,9 @@ class ControlDashboard(tk.Tk):
             self._finish_session_switch(event.payload)
         elif event.kind == "session_error":
             self._session_switch_failed(event.payload)
+        elif event.kind == "cooling_trip":
+            self._log(cooling_trip_message(event.payload), error=True)
+            self._refresh_generator_header()
         elif event.kind == "recording_fault":
             self._log(f"RECORDING FAULT: {event.payload}. Acquisition continues; recording is incomplete.",error=True)
             self._refresh_recording_status()
@@ -2564,6 +2567,9 @@ class ControlDashboard(tk.Tk):
                 self._set_status("generator", "LOAD WARNING" if snapshot.load_warning else "AT LIMIT", AMBER)
             if hasattr(self, "generator_safety_note"):
                 self.generator_safety_note.set(
+                    "51950 · Verify power supply cooling flow. See session log."
+                    if fault_code == "51950" or (snapshot.cooling_review_required
+                        and not snapshot.fault_count and not snapshot.fault_number) else
                     f"Fault {fault_code}: output inhibited; review the generator panel. No automatic restart."
                     if snapshot.fault_count or snapshot.fault_number else
                     "Output interrupted: review the session log, return setpoint to zero, then explicitly enable."

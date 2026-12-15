@@ -63,6 +63,7 @@ class GeneratorSnapshot:
     pdc_acquired_at: datetime | None = None
     nominal_acquired_at: datetime | None = None
     power_basis: str = "PDC"
+    cooling_review_required: bool = False
 
     @property
     def actual_control_power_percent(self) -> Decimal | None:
@@ -133,6 +134,7 @@ class DeviceWorker(Generic[T]):
         self.events = events
         if isinstance(device, GeneratorRuntime):
             device.on_command_sample = self._publish_reading
+            device.on_cooling_trip = self.events.put
         self.interval_seconds = interval_seconds
         self.shutdown = shutdown
         self._monotonic = monotonic
@@ -329,6 +331,7 @@ class GeneratorRuntime:
     ) -> None:
         self.generator = generator
         self.on_command_sample: Callable[[GeneratorSnapshot], None] | None = None
+        self.on_cooling_trip: Callable[[DeviceEvent], None] | None = None
         self._monotonic = monotonic
         self._ramp: _RampPlan | None = None
         self.output_interlock = ""

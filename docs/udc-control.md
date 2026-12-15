@@ -118,6 +118,16 @@ a review requirement. Existing output block/OFF is attempted on writable session
 Read-only sessions never send control writes. Link/fault recovery never restarts.
 No automatic fault reset or cooling-interlock bypass is introduced.
 
+## Power supply cooling flow (51950)
+
+The generator worker checks the fault summary before the remaining feedback reads on every poll, including during Hold, across workspace changes and after output is interrupted. The normal polling interval is one second. This is supervisory monitoring. A fault that appears and disappears between polls may be missed.
+
+The supplied TRUMPF TruHeat MF manual A 05-0128-00.BEN-001-08 identifies function 519, fault 50 as power supply cooling water (p. 108). Water 1 is flow in the power supply unit (p. 115). The RS232 fault summary is not a continuous Water 1 measurement. The reset command clears all pending faults (pp. 137, 144). A recovered reading from the suspect sensor cannot independently establish cooling.
+
+On the first observation of each 51950 episode, the worker cancels feedback and attempts the normal block/OFF on a writable session. It emits one timestamped `cooling_trip` event to the session recorder even if a subsequent measurement fails. A recent healthy ON sample includes the UDC request, voltage, current, power and acquisition times. Locally controlled ramps also preserve working power, target, rate and ramp state. Unavailable or stale values are omitted from the recovery record. The original measurements remain in the recording.
+
+The shared header flags the fault or required review. Previous settings in the session log are for comparison only. Recovered communications or disappearing fault codes do not authorize a reset, output enable or replay. Resolve the cause and verify cooling under the approved equipment procedure before an operator considers a new start at zero. Read-only sessions never write to the generator.
+
 The core ramp, feedback, limits, warning persistence, read-only behaviour, serial
 scales, fault recovery, recording and workspace-independent ownership are covered
 by automated tests. Physical stability and actual thermal response remain untested.

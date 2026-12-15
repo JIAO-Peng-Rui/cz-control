@@ -552,7 +552,7 @@ class SessionBackend:
                         self._ui_states[(event.device,"error")]=fault
                         self._ui_readings.pop(event.device,None)
                     for channel,value in values.items():self._histories[channel].append((elapsed,value))
-                if event.kind in {"state","error"} and cache_allowed:self._states[event.device]=event
+                if event.kind in {"state","error","cooling_trip"} and cache_allowed:self._states[event.device]=event
                 try:
                     data=json_value(event.payload)
                     if quality_error is not None and isinstance(data,dict):data["_quality_error"]=str(quality_error)
@@ -568,8 +568,8 @@ class SessionBackend:
                 return
             if event.kind=="reading":
                 if cache_allowed and quality_error is None:self._ui_readings[event.device]=event
-            elif event.kind in {"state","error","connection_progress","device_scan_progress","log"}:
-                if event.kind=="error" or event.kind=="state" and event.payload=="disconnected":
+            elif event.kind in {"state","error","cooling_trip","connection_progress","device_scan_progress","log"}:
+                if event.kind in {"error","cooling_trip"} or event.kind=="state" and event.payload=="disconnected":
                     self._ui_readings.pop(event.device,None)
                 key=(event.device,event.kind)
                 if key not in self._ui_states and len(self._ui_states)>=self._ui_state_limit:

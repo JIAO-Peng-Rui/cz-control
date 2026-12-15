@@ -12,6 +12,8 @@ class AlignmentGuard:
         self.peak = Decimal(str(origin)) if origin is not None else None
 
     def observe(self, device, kind, data):
+        if device == "generator" and kind == "cooling_trip":
+            return "generator_fault"
         if not isinstance(data, dict):
             return None
         if kind == "command_requested" and data.get("label") in {"tare", "set reference zero"}:

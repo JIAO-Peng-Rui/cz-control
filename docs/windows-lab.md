@@ -1,10 +1,37 @@
 # CZ Control on the Windows lab PC
 
-Use a permanent checkout and a separate Conda environment for testing. The desktop shortcut runs the source directly from that checkout. Automatic mass-based regulation on physical equipment is disabled in this preview. A software test or Git tag does not establish that a version is ready to control equipment.
+Use the **offline update ZIP** on a lab PC without a GitHub login. The private repository and the publishing credentials stay on the Mac. Automatic mass-based regulation on physical equipment is disabled in this preview. The simulation check does not qualify a version for physical operation.
 
 The target lab PC is a 64-bit Windows 11 desktop with an Intel Core i5-14500 and 16 GB of RAM. Use the x86-64 edition of Anaconda. The environment file selects Python 3.12, Tk 8.6 and the Python time-zone database for the calendar. No separate graphics card or GPU packages are required.
 
-## Set up the lab PC once
+## Install without GitHub
+
+1. On the Mac, open `CZ transfers/Windows` next to the development project. Transfer `CZ-Control-update.zip` and `environment.yml` through an approved private lab channel. Use the update ZIP built by the project. GitHub's ordinary source ZIP has no updater. Do not copy a Git password, token or private key. Use a trusted copy and compare the ZIP's SHA-256 with the Mac's `SHA256SUMS.txt` before running it.
+2. With both files in the same folder, open **Anaconda Prompt** there. On the first installation, create the environment. This step requires conda-forge access or an approved package mirror.
+
+```bat
+conda env create -n cz-apple-test -f environment.yml
+```
+
+3. For the first installation and every update, close CZ Control, leave the ZIP intact and run the following in that folder.
+
+```bat
+conda activate cz-apple-test
+python CZ-Control-update.zip
+```
+
+4. The updater verifies the package and runs a temporary 35-second simulation. On success it selects that version. Open **CZ Control - Testing.lnk** inside `%USERPROFILE%\CZ Control Testing`. You can copy that shortcut to your desktop. Confirm the SIMULATION badge. To check the visible dashboard, run `python "%USERPROFILE%\CZ Control Testing\launch.py"` or use the shortcut.
+5. On subsequent updates you need only the new ZIP unless the dependency file changed. If it changed, transfer the new environment file too and run `conda env update -n cz-apple-test -f environment.yml` before the update.
+
+The managed launcher locks the installation during use. The installer stores each revision under `versions`, keeps the selection in `active.json` and shares `local-data` across versions. Always use the managed shortcut or top-level launcher. Back up `local-data` separately. Existing standalone or Git installations remain separate. The installer does not import their device settings or recordings.
+
+To reselect the previous installed version in the same environment, close the app and run `python CZ-Control-update.zip --rollback`. This changes the program selection only. Settings, recordings and the Conda environment stay as they are.
+
+## Publishing from the Mac
+
+The local post-commit hook on **testing** builds the ZIP from committed files and tries a normal push to the private repository. It does not stage edits or touch **main**. Check `CZ transfers/Windows/Sync status.txt` for the commit and upload result. If the Mac is offline or signed out, the ZIP is still available. After restoring access, run `python tools/publish_testing.py` from the Mac checkout. Reinstall the hook on a new development Mac with `python tools/publish_testing.py --install-hook`. The hook needs a Git sign-in for this repository. No GitHub credentials or lab records are packaged.
+
+## Alternative for PCs with an approved GitHub login
 
 1. Use a Windows account with access to the private repository. On a shared computer, use individual approved access and keep your GitHub password and tokens out of files.
 2. In [GitHub Desktop](https://desktop.github.com/), choose **File → Clone repository**, select **cz-control** and choose a new, writable local folder. Keep the existing lab program in place. Under **Current branch**, select **testing**. Keep the folder in the same location across updates.
@@ -26,7 +53,7 @@ Check for **SIMULATION** in the header. Close the preview after checking it. The
 python tools\create_windows_launcher.py --destination "CZ Control - Testing.lnk"
 ```
 
-## Check the workstation
+## Check the workstation from a source or version folder
 
 Run `python tools\check_workstation.py` in the activated environment before the first session and after an update. Leave the window alone for about 35 seconds. It opens the real dashboard with four simulated instruments, changes workspaces and closes automatically. It ignores saved ports, disables connection setup and removes its temporary recording. It sends no instrument commands.
 
@@ -35,7 +62,7 @@ Run `python tools\check_workstation.py` in the activated environment before the 
 - If it fails, save the console output and the GitHub Desktop commit ID. Run `python tools\check_workstation.py --headless` to isolate the monitoring and recording check. A headless pass leaves the display untested. If the shortcut fails, launch `python launch.py` from the prompt to see the startup error.
 - Inspect the normal simulation at the lab monitor's display scale. Confirm the controls, status and log are readable. The automatic check only measures the outer window and callback timing. Real instrument connections, long-duration operation and physical control require separate validation.
 
-## Receive each update
+## Update a Git checkout only
 
 1. Finish the current session and close CZ Control. Keep the current checkout unchanged throughout a run. Note the current commit in GitHub Desktop's **History** tab.
 2. In GitHub Desktop confirm **testing** is selected and there are no local edits. Click **Fetch origin**, then **Pull origin** if offered. If an unexpected conflict appears, leave the checkout alone until it is resolved.
