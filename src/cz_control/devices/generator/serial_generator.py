@@ -18,7 +18,7 @@ from .errors import (
     GeneratorSafetyError,
     GeneratorTimeoutError,
 )
-from .interface import check_cooling_reset_conditions
+from .interface import check_cooling_reset_conditions, check_reset_conditions
 from .model import (
     FaultSummary,
     GeneratorStatus,
@@ -201,6 +201,23 @@ class SerialTruHeatGenerator:
             if self._read_value(READ_SWITCHING) != 0:
                 raise GeneratorSafetyError("Use Output OFF to block switching before reviewing the fault.")
             check_cooling_reset_conditions(self)
+            reply = self._transaction(encode_frame(WRITE_FAULT_RESET, 1),
+                                      retry=False, before_write=before_write)
+            decode_ack(reply)
+
+    def reset_fault(self, *, before_write: Callable[[], None]) -> None:
+        """Operator-requested reset of every pending fault. Never retry a write.
+
+        The serial stand-in for the reset key on the panel, which does not
+        act while the generator is under RS232 remote control. Same command
+        as reset_cooling_fault, without the 51950-only condition: the caller
+        is an operator who has seen the pending fault and confirmed.
+        """
+        self._check_output_permission()
+        with self._lock:
+            if self._read_value(READ_SWITCHING) != 0:
+                raise GeneratorSafetyError("Use Output OFF to block switching before resetting a fault.")
+            check_reset_conditions(self)
             reply = self._transaction(encode_frame(WRITE_FAULT_RESET, 1),
                                       retry=False, before_write=before_write)
             decode_ack(reply)

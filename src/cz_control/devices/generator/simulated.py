@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from .errors import GeneratorSafetyError
-from .interface import check_cooling_reset_conditions
+from .interface import check_cooling_reset_conditions, check_reset_conditions
 from .model import (
     FaultSummary,
     GeneratorStatus,
@@ -111,6 +111,11 @@ class SimulatedTruHeatGenerator:
 
     def reset_cooling_fault(self, *, before_write) -> None:
         check_cooling_reset_conditions(self)
+        before_write()
+        self.fault = (0, 500, 0)
+
+    def reset_fault(self, *, before_write) -> None:
+        check_reset_conditions(self)
         before_write()
         self.fault = (0, 500, 0)
 

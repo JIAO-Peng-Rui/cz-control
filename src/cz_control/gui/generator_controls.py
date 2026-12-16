@@ -61,8 +61,9 @@ def generator_interlock_message(sample):
             return f"Conflicting generator readings (fault count 0, code {code}). Check the panel. Ramp blocked."
         cause = " · check power supply cooling flow" if code == "51950" else ""
         if code == "51950" and sample.fault_count == 1:
-            return "Generator reports fault 51950. Check power supply cooling flow. See Tools → Review cooling fault 51950."
-        return f"Generator reports fault {code}{cause}. Ramp blocked."
+            return ("Generator reports fault 51950. Check power supply cooling flow, "
+                    "then use Error treatment → Reset generator fault.")
+        return f"Generator reports fault {code}{cause}. Ramp blocked. Reset it from the Error treatment menu."
     if sample.cooling_review_pending:
         return f"No current fault reported. Previous 51950 requires review. {cooling_review_action(sample)}"
     return sample.output_interlock

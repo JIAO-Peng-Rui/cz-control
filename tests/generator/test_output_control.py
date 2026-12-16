@@ -249,3 +249,33 @@ def test_low_water_flow_gets_15_resets_and_never_an_on_command(monkeypatch):
     for clock[0] in range(90, 120):
         runtime.poll()
     assert wire.output_writes == []
+
+
+def test_operator_reset_sends_one_0x51_for_any_fault_and_never_switches_on(monkeypatch):
+    driver, wire = connected(monkeypatch)
+    wire.fault, wire.extra_faults = 12, 1                       # two pending, neither required to be 51950
+    checks = []
+    driver.reset_fault(before_write=lambda: checks.append(list(wire.output_writes)))
+    assert checks == [[]] and wire.output_writes == [(0x51, 1)]
+    assert wire.operating == wire.switching == 0 and wire.fault == 0
+
+
+@pytest.mark.parametrize("state", ["output on", "switching on", "nonzero setpoint", "local control"])
+def test_operator_reset_requires_rs232_and_output_off_at_zero(monkeypatch, state):
+    driver, wire = connected(monkeypatch)
+    wire.fault = 50
+    if state == "output on": wire.operating = 1
+    if state == "switching on": wire.switching = 1
+    if state == "nonzero setpoint": wire.raw = 10
+    if state == "local control": wire.remote = 0
+    with pytest.raises(GeneratorSafetyError):
+        driver.reset_fault(before_write=lambda: pytest.fail("unexpected write attempt"))
+    assert wire.output_writes == [] and wire.fault == 50
+
+
+def test_operator_reset_needs_unlocked_output_controls(monkeypatch):
+    driver, wire = connected(monkeypatch, output_changes_enabled=False)
+    wire.fault = 50
+    with pytest.raises(GeneratorSafetyError):
+        driver.reset_fault(before_write=lambda: pytest.fail("unexpected write attempt"))
+    assert wire.writes == []

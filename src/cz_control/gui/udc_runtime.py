@@ -157,6 +157,40 @@ class UdcGeneratorRuntime(GeneratorRuntime):
                 f"code {sample.fault_function}/{sample.fault_number:02d}. Check the panel.")
         return "Fault clearance confirmed. Generator OFF at zero."
 
+    def reset_fault(self, *, check_confirmation=lambda: None):
+        """Operator-requested reset: the software stand-in for the panel's reset key.
+
+        Under RS232 remote control the panel cannot reset, so a fault that
+        automatic recovery gave up on, or any other fault, could not be cleared
+        at all. Each request sends one reset and may be repeated. Output must
+        already be OFF; the zero request is confirmed first, and output is
+        never switched on here. Enable output stays a separate operator action.
+        """
+        if not self._manage_output:
+            raise ValueError("Generator controls are locked")
+        faults = self.generator.read_fault_summary()
+        if not (faults.count or faults.fault_number):
+            return "No generator fault is pending. Nothing was sent."
+        if (self.generator.read_operating_state() is not OperatingState.OFF
+                or self.generator.read_status().switching_on):
+            raise ValueError("Output is ON. Use Output OFF, then reset the fault.")
+        label = f"{faults.function_number}/{faults.fault_number:02d}"
+        self.disable_output()   # confirms block/OFF and a zero request; ends automatic recovery
+        try:
+            self.generator.reset_fault(before_write=check_confirmation)
+            sample = self._poll_checked(advance=False)
+        except GeneratorReviewRequired:
+            raise
+        except Exception as error:
+            raise RuntimeError(f"Reset of fault {label} not confirmed. {error}") from error
+        if self.on_command_sample is not None:
+            self.on_command_sample(sample)
+        if sample.fault_count or sample.fault_number:
+            raise ValueError(
+                f"Reset sent. The generator still reports {sample.fault_count} fault(s), "
+                f"code {sample.fault_function}/{sample.fault_number:02d}. Resolve the cause, then reset again.")
+        return f"Fault {label} cleared. Generator OFF at zero. Use Enable output to continue."
+
     def enable_output(self):
         # A duplicate click is a rejected request, not a failed ON transition.
         # Only enter the enable/trip sequence after confirming the precondition.

@@ -1143,7 +1143,18 @@ are `AUTO_RECOVERY_FAULTS` in `src/cz_control/gui/udc_runtime.py`; an empty set
 switches the feature off. The attempt count and spacing are the
 `recovery_attempts` and `recovery_retry_seconds` arguments of
 `UdcGeneratorRuntime`. The rule itself is in
-`src/cz_control/gui/fault_recovery.py`, separate from the device commands. Tested with the simulated generator and an emulated
+`src/cz_control/gui/fault_recovery.py`, separate from the device commands.
+
+**Error treatment → Reset generator fault… (added 2026-12-16).** Under RS232
+remote control the reset key on the generator panel does not act, so a fault that
+automatic recovery gave up on, and any fault it never resets, could not be
+cleared. This menu command is the operator's reset. It shows the pending fault,
+asks for confirmation and sends one reset; it can be repeated as often as needed.
+It is available for any fault code and any number of pending faults, and the
+reset clears all of them if the generator accepts it. It requires unlocked
+controls, RS232 control, fresh feedback and output already OFF; the zero request
+is confirmed first. It never switches output on: afterwards **Enable output…**
+and **Start ramp** remain separate operator actions. Tested with the simulated generator and an emulated
 serial link only, not on the physical generator.
 
 ## Translation-axis diagnostic
