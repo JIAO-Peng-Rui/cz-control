@@ -162,16 +162,23 @@ def test_cooling_reset_timeout_never_resends_and_permission_is_required(monkeypa
     assert wire.output_writes == [(0x51, 1)]
 
 
-def test_automatic_51950_recovery_wire_sequence_through_the_real_driver(monkeypatch):
-    """Worker-level recovery on an emulated link: OFF, zero, one reset, guarded ON."""
+def recovery_rig(monkeypatch):
+    """Real driver and UDC runtime on an emulated link that answers level and status reads."""
     from cz_control.gui.udc_runtime import UdcGeneratorRuntime
 
     class Plant(GeneratorWire):
+        water_ok = True
+
         def write(self, data):
             command = decode_frame(data)
             f, v = command.function, command.value
             if f == 0x43:
                 self.raw = v
+            elif f == 0x51 and v == 1 and not self.water_ok:
+                # Low flow: the reset is acknowledged but the fault stays.
+                self.writes.append(data)
+                self.incoming.extend(encode_frame(0x06))
+                return len(data)
             elif f in (0xE1, 0xE6, 0xE7, 0xE8):
                 self.writes.append(data)
                 on = self.operating and self.switching
@@ -197,6 +204,13 @@ def test_automatic_51950_recovery_wire_sequence_through_the_real_driver(monkeypa
     for clock[0] in range(1, 20):
         runtime.poll()
     assert wire.raw > 0 and wire.operating == wire.switching == 1
+    return wire, runtime, clock
+
+
+def test_automatic_51950_recovery_wire_sequence_through_the_real_driver(monkeypatch):
+    """Worker-level recovery on an emulated link: OFF, zero, one reset, guarded ON."""
+    wire, runtime, clock = recovery_rig(monkeypatch)
+    before = wire.raw
     wire.fault, wire.operating, wire.switching = 50, 0, 0      # generator trips on 519/50
     wire.writes.clear()
     clock[0] = 20
@@ -205,9 +219,33 @@ def test_automatic_51950_recovery_wire_sequence_through_the_real_driver(monkeypa
     assert writes.count((0x51, 1)) == 1 and writes.count((0x4F, 1)) == 1 and writes.count((0x50, 1)) == 1
     reset, on, release = writes.index((0x51, 1)), writes.index((0x4F, 1)), writes.index((0x50, 1))
     assert (0x43, 0) in writes[:reset] and (0x4F, 0) in writes[:reset] and (0x50, 0) in writes[:reset]
-    assert reset < on < release and all(f != 0x43 or v == 0 for f, v in writes)
+    assert reset < on < release
+    # The request stays zero until output is released, then returns in one write.
+    assert [w for w in writes if w[0] == 0x43] == [(0x43, 0), (0x43, before)]
+    assert writes.index((0x43, before)) > release and wire.raw == before
     assert snapshot.recovery_count == 1 and not snapshot.output_interlock and not snapshot.fault_number
     for clock[0] in range(21, 60):
         snapshot = runtime.poll()
     assert wire.raw > 0 and snapshot.ramp_target_percent == 5 and not snapshot.output_interlock
     assert wire.output_writes.count((0x51, 1)) == 1
+
+
+def test_low_water_flow_gets_15_resets_and_never_an_on_command(monkeypatch):
+    """Real driver, fault kept by the generator: 15 resets 2 s apart, output stays OFF."""
+    wire, runtime, clock = recovery_rig(monkeypatch)
+    wire.water_ok = False
+    wire.fault, wire.operating, wire.switching = 50, 0, 0
+    wire.writes.clear()
+    for clock[0] in range(20, 90):
+        snapshot = runtime.poll()
+    writes = wire.output_writes
+    assert writes.count((0x51, 1)) == 15
+    assert (0x4F, 1) not in writes and (0x50, 1) not in writes
+    assert all(f != 0x43 or v == 0 for f, v in writes)
+    assert wire.operating == wire.switching == 0 and wire.raw == 0
+    assert "Check the cooling water" in snapshot.output_interlock and snapshot.fault_number == 50
+    wire.water_ok = True                                         # flow restored later: nothing is sent
+    wire.writes.clear()
+    for clock[0] in range(90, 120):
+        runtime.poll()
+    assert wire.output_writes == []

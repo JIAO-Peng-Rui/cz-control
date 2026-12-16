@@ -21,6 +21,11 @@ class Plant(SimulatedTruHeatGenerator):
     """Counts resets and ON/OFF transitions; a trip drops output like the device."""
     resets = starts = stops = 0
     reset_clears = True
+    clock = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.reset_times = []
 
     def trip(self, fault=COOLING):
         self.fault = fault
@@ -28,6 +33,8 @@ class Plant(SimulatedTruHeatGenerator):
 
     def reset_cooling_fault(self, *, before_write):
         self.resets += 1
+        if self.clock is not None:
+            self.reset_times.append(self.clock.now)
         if self.reset_clears:
             super().reset_cooling_fault(before_write=before_write)
         else:
@@ -44,7 +51,7 @@ class Plant(SimulatedTruHeatGenerator):
 
 def plant(**kwargs):
     g = Plant(regulation_mode=RegulationMode.UDC)
-    clock = SimpleNamespace(now=0.0)
+    clock = g.clock = SimpleNamespace(now=0.0)
     runtime = UdcGeneratorRuntime(g, maximum_power=100, maximum_voltage=100,
                                   monotonic=lambda: clock.now, **kwargs)
     return g, clock, runtime
@@ -65,8 +72,9 @@ def ramping(**kwargs):
     return g, clock, runtime, before
 
 
-def test_51950_is_reset_and_output_returns_to_previous_power_and_ramp():
+def test_51950_is_reset_and_the_previous_request_is_back_in_the_same_poll():
     g, clock, runtime, before = ramping()
+    assert before.setpoint_percent > 5 and before.calculated_power_percent > 0
     g.trip()
     clock.now = 9
     sample = runtime.poll()
@@ -75,18 +83,48 @@ def test_51950_is_reset_and_output_returns_to_previous_power_and_ramp():
     assert not sample.cooling_review_required
     assert sample.operating_state is OperatingState.ON and sample.switching_on
     assert sample.recovery_count == 1 and "519/50" in sample.recovery_note
+    # Power and voltage requests are back at once, not climbing from zero.
+    assert sample.setpoint_percent == before.setpoint_percent
     assert sample.working_power_percent == before.working_power_percent
-    assert sample.setpoint_percent == 0          # voltage restarts from zero, never replayed
+    assert sample.calculated_power_percent >= before.calculated_power_percent
+    assert "written back" in sample.recovery_note and "in one step" in sample.recovery_note
     assert sample.ramp_active and sample.ramp_target_percent == 10
-    steps, last = [], D(0)
+    # One zero write for the guarded enable, then the old request in a single write.
+    assert g.commanded_raw_values[-2:] == [0, g.scale.percent_to_raw(before.setpoint_percent)]
     for clock.now in range(10, 260):
         sample = runtime.poll()
-        steps.append(sample.setpoint_percent - last)
-        last = sample.setpoint_percent
-    assert max(steps) <= D("1.03")               # loop slew limit, plus one count
     assert not sample.ramp_active and sample.working_power_percent == 10
     assert abs(sample.calculated_power_percent - 10) < D(".03")
     assert not sample.output_interlock and g.operating_state is OperatingState.ON
+
+
+def test_restored_voltage_request_never_exceeds_the_voltage_ceiling():
+    g, clock, runtime, before = ramping()
+    runtime.maximum_voltage = D(4)             # ceiling lowered below the earlier request
+    g.trip()
+    clock.now = 9
+    sample = runtime.poll()
+    assert sample.operating_state is OperatingState.ON
+    assert sample.setpoint_percent <= 4 < before.setpoint_percent
+
+
+def test_failed_voltage_write_back_leaves_output_on_and_feedback_raises_it():
+    g, clock, runtime, before = ramping()
+    write = g.set_voltage_setpoint_percent
+    def refuse_nonzero(percent, **kwargs):
+        if D(str(percent)) > 0 and "refused" not in seen:
+            seen.append("refused")
+            raise ValueError("write refused")
+        return write(percent, **kwargs)
+    seen = []
+    g.set_voltage_setpoint_percent = refuse_nonzero
+    g.trip()
+    clock.now = 9
+    sample = runtime.poll()
+    assert sample.operating_state is OperatingState.ON and sample.recovery_count == 1
+    assert "not written back" in sample.recovery_note and sample.setpoint_percent == 0
+    sample = run(clock, runtime, 10, 40)
+    assert sample.setpoint_percent > 5 and sample.ramp_target_percent == 10
 
 
 def test_trip_is_still_recorded_once_when_recovery_succeeds(tmp_path):
@@ -112,20 +150,80 @@ def test_trip_is_still_recorded_once_when_recovery_succeeds(tmp_path):
         session.close()
 
 
-def test_persistent_51950_retries_every_interval_without_a_limit_until_it_clears():
+def test_real_water_fault_stops_after_15_resets_two_seconds_apart():
+    """The generator keeps 51950 while flow is low: every reset fails, then we stop."""
     g, clock, runtime, _ = ramping()
     g.reset_clears = False
     g.trip()
-    sample = run(clock, runtime, 9, 39)
-    assert sample.fault_number == 50 and sample.operating_state is OperatingState.OFF
-    assert "automatic reset and restart in progress" in sample.output_interlock
-    assert sample.setpoint_percent == 0 and g.resets == 6 and g.starts == 1
+    sample = run(clock, runtime, 9, 37)
+    assert "automatic reset and restart in progress (attempt 14 of 15" in sample.output_interlock
+    sample = run(clock, runtime, 37, 120)
+    assert g.reset_times == list(range(9, 39, 2)) and g.resets == 15      # 9, 11, ... 37
+    assert g.starts == 1 and sample.operating_state is OperatingState.OFF
+    assert sample.setpoint_percent == 0 and not sample.ramp_active and sample.recovery_count == 0
+    assert "not cleared by 15 automatic attempts" in sample.output_interlock
+    assert "Check the cooling water" in sample.output_interlock and "manual review" in sample.output_interlock
+    assert "Automatic recovery stopped" in sample.recovery_note
     with pytest.raises(ValueError):
         runtime.start_ramp(5, 10)
+    # Water restored and the fault cleared at the panel: still no automatic restart.
+    g.fault = (0, 500, 0)
+    sample = run(clock, runtime, 120, 140)
+    assert g.resets == 15 and g.starts == 1 and sample.operating_state is OperatingState.OFF
+    assert sample.output_interlock
+    # After the operator enables again, a new false alarm is handled as usual.
+    runtime.enable_output()
+    run(clock, runtime, 140, 143)
     g.reset_clears = True
-    sample = run(clock, runtime, 39, 50)
+    g.trip()
+    sample = run(clock, runtime, 143, 146)
+    assert sample.operating_state is OperatingState.ON and sample.recovery_count == 1 and g.resets == 16
+
+
+def test_output_off_after_giving_up_sends_no_further_resets():
+    g, clock, runtime, _ = ramping()
+    g.reset_clears = False
+    g.trip()
+    run(clock, runtime, 9, 60)
+    runtime.disable_output()
+    run(clock, runtime, 60, 120)
+    assert g.resets == 15 and g.starts == 1
+
+
+def test_reset_that_succeeds_on_a_later_attempt_stops_retrying_and_restores_the_ramp():
+    g, clock, runtime, before = ramping()
+    g.reset_clears = False
+    g.trip()
+    run(clock, runtime, 9, 16)                 # attempts at 9, 11, 13 and 15 fail
+    g.reset_clears = True                      # flow is back: the next reset clears
+    sample = run(clock, runtime, 16, 30)
+    assert g.reset_times == [9, 11, 13, 15, 17] and g.starts == 2
     assert sample.operating_state is OperatingState.ON and not sample.output_interlock
-    assert sample.recovery_count == 1 and sample.ramp_target_percent == 10
+    assert sample.recovery_count == 1 and "attempt 5 of 15" in sample.recovery_note
+    assert sample.ramp_target_percent == 10 and sample.working_power_percent >= before.working_power_percent
+
+
+def test_fault_cleared_but_enable_refused_is_reported_as_such_not_as_water():
+    g, clock, runtime, _ = ramping()
+    def refuse(**_kwargs):
+        g.starts += 1
+        raise ValueError("Generator did not accept ON")
+    g.enable_output = refuse
+    g.trip()
+    sample = run(clock, runtime, 9, 60)
+    assert g.resets == 1 and g.starts == 1 + 15            # one reset cleared it; ON refused 15 times
+    assert "cleared, but output could not be re-enabled" in sample.output_interlock
+    assert "cooling water" not in sample.output_interlock
+    assert sample.operating_state is OperatingState.OFF
+
+
+def test_resets_with_output_off_also_stop_after_15():
+    g, clock, runtime = plant()
+    g.reset_clears = False
+    g.trip()
+    sample = run(clock, runtime, 1, 80)
+    assert g.resets == 15 and g.starts == 0 and sample.fault_number == 50
+    assert g.reset_times == list(range(1, 31, 2))
 
 
 def test_output_enabled_at_zero_without_a_ramp_is_restarted_at_zero():
@@ -158,7 +256,7 @@ def test_second_fault_during_recovery_ends_it():
     run(clock, runtime, 9, 12)
     g.fault = (2, 519, 50)
     sample = run(clock, runtime, 12, 40)
-    assert "manual review" in sample.output_interlock and g.resets == 1 and g.starts == 1
+    assert "manual review" in sample.output_interlock and g.resets == 2 and g.starts == 1
     assert sample.operating_state is OperatingState.OFF
     g.fault = COOLING                                         # back to a single 51950: still manual
     g.reset_clears = True
@@ -198,6 +296,7 @@ def test_stop_seen_one_poll_before_the_fault_code_is_still_recovered():
     assert sample.operating_state is OperatingState.ON and not sample.output_interlock
     assert sample.working_power_percent == before.working_power_percent
     assert sample.ramp_target_percent == 10
+    assert sample.setpoint_percent == before.setpoint_percent
 
 
 def test_unexpected_stop_without_the_fault_code_is_not_restarted():

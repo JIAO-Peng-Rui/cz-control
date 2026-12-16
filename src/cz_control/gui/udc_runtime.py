@@ -4,8 +4,10 @@ Power here is the legacy U%*I%/100 indicator; PDC remains a separate readback.
 
 Automatic recovery (approved by the persons in charge, 2026-12-15): when fault
 519/50 (shown as 51950) is the only pending fault and this session had output
-on, the worker resets it, re-enables output at zero and lets the normal UDC
-feedback return to the previous working power and ramp. See _auto_recover.
+on, the worker resets it, re-enables output at zero and then writes the
+previous UDC voltage request back in one step, with the previous working power,
+target and slope. The rule and its bookkeeping are in fault_recovery.py; the
+device commands are in _auto_recover here.
 Every other fault, lost feedback or unexpected stop still latches for review,
 and a recovered link alone never enables output.
 """
@@ -16,6 +18,7 @@ from decimal import Decimal, ROUND_FLOOR
 from statistics import median
 
 from cz_control.devices.generator import OperatingState, RegulationMode
+from .fault_recovery import ControlState, FaultRecovery, Step
 from .generator_controls import generator_interlock_message
 from .runtime import DeviceEvent, GeneratorReviewRequired, GeneratorRuntime, GeneratorSnapshot
 
@@ -25,6 +28,7 @@ D = Decimal
 AUTO_RECOVERY_FAULTS = frozenset({(519, 50)})
 # A stop observed shortly before the fault code belongs to the same event.
 RECOVERY_LINK_SECONDS = 10
+MANUAL_REVIEW = "manual review and zero-setpoint enable required"
 
 
 class LoadMonitor:
@@ -85,7 +89,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
     """Legacy-style nested feedback with explicit limits and feedback-loss trips."""
     def __init__(self, generator, *, maximum_power=5, maximum_voltage=5,
                  load_warning_percent=30, recording_health=None,
-                 auto_recovery_faults=None, recovery_retry_seconds=5, **kwargs):
+                 auto_recovery_faults=None, recovery_retry_seconds=2, recovery_attempts=15, **kwargs):
         super().__init__(generator, **kwargs)
         self.maximum_power = D(str(maximum_power))
         self.maximum_voltage = D(str(maximum_voltage))
@@ -106,17 +110,11 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         self._reset_attempted_trip = None
         self._reset_review_id = 0
         self._reset_review_open = False
-        self.auto_recovery_faults = frozenset(
-            AUTO_RECOVERY_FAULTS if auto_recovery_faults is None else auto_recovery_faults)
-        self.recovery_retry_seconds = float(recovery_retry_seconds)
-        if self.recovery_retry_seconds < 0:
-            raise ValueError("Recovery retry interval cannot be negative")
-        self._recovery = None       # pending automatic restart, if any
-        self._interrupted = None    # control state saved by the latest trip
-        self._recovering = False
-        self._idle_reset_next = 0.0
-        self.recovery_count = 0
-        self.recovery_note = ""
+        self.recovery = FaultRecovery(
+            AUTO_RECOVERY_FAULTS if auto_recovery_faults is None else auto_recovery_faults,
+            attempts=recovery_attempts, retry_seconds=recovery_retry_seconds,
+            link_seconds=RECOVERY_LINK_SECONDS)
+        self._recovering = False    # True only while _auto_recover runs its own enable
 
     def poll(self):
         try:
@@ -169,7 +167,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         if self.generator.read_power_setpoint_percent().raw != 0:
             raise ValueError("Enable requires a zero setpoint")
         if not self._recovering:
-            self._cancel_recovery("explicit Enable output")
+            self.recovery.cancel("explicit Enable output")
         if self._cooling_review:
             faults = self.generator.read_fault_summary()
             if faults.count or faults.fault_number:
@@ -196,7 +194,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
     def disable_output(self):
         if not self._manage_output:
             raise ValueError("Generator controls are locked")
-        self._cancel_recovery("Output OFF")
+        self.recovery.cancel("Output OFF")
         self._active = self._ramping = False
         self._was_output_on = False
         self._last_snapshot = self._last_received = None
@@ -215,116 +213,109 @@ class UdcGeneratorRuntime(GeneratorRuntime):
 
     def _trip(self, reason):
         if self._active or self._was_output_on:
-            # Saved before anything is cancelled; used only by _auto_recover.
-            self._interrupted = (self._control_state(), self._monotonic(), reason)
+            # Saved before anything is cancelled; used only by automatic recovery.
+            self.recovery.remember(self._control_state(), self._monotonic(), reason)
         self._active = self._ramping = False
         super()._trip(reason)
 
-    # ---- automatic recovery from approved fault codes (51950) -------------
+    # ---- automatic recovery from fault 51950 (rule: fault_recovery.py) ----
     def _control_state(self):
-        return {"active": self._active, "working": self._working, "target": self._target,
-                "slope": self._slope, "ramping": self._ramping}
+        """The session's request, with the voltage request from the last good poll."""
+        snap, request = self._last_snapshot, None
+        if (snap is not None and self._last_received is not None
+                and 0 <= self._monotonic() - self._last_received <= 3
+                and snap.selected_mode is RegulationMode.UDC
+                and snap.operating_state is OperatingState.ON and snap.switching_on):
+            request = snap.setpoint_percent
+        return ControlState(self._active, self._working, self._target, self._slope, request)
 
-    def _cancel_recovery(self, why):
-        if self._recovery is not None:
-            self.recovery_note = f"Automatic recovery cancelled by {why}"
-        self._recovery = self._interrupted = None
-
-    def _pending_text(self):
-        plan = self._recovery
-        text = f"Generator fault {plan['label']}: automatic reset and restart in progress"
-        return text + (f" ({plan['problem']})" if plan["problem"] else "")
-
-    def _reset_idle_fault(self, label, now):
-        """Output was not on under this session: reset the fault, never switch ON."""
-        if now < self._idle_reset_next:
-            return False
-        self._idle_reset_next = now + self.recovery_retry_seconds
-        try:
-            self.generator.reset_cooling_fault(before_write=lambda: None)
-            after = self.generator.read_fault_summary()
-        except Exception:
-            return True  # the fault stays visible and is handled as before
-        if not (after.count or after.fault_number):
-            self.recovery_count += 1
-            self.recovery_note = f"Fault {label} reset automatically. Output was not on and stays OFF."
-        return True
+    def _voltage_ceiling(self):
+        # Quantized voltage ceiling is independent of requested power ceiling.
+        scale = self.generator.scale
+        return scale.raw_to_percent(int(
+            (self.maximum_voltage*scale.maximum_raw/100).to_integral_value(rounding=ROUND_FLOOR)))
 
     def _auto_recover(self, faults):
-        """Reset an approved fault and restore output. Returns True after device I/O.
+        """Carry out what the recovery rule says is due. Returns True after device I/O.
 
         Runs in the generator worker after _check_faults has recorded the trip
-        and attempted block/OFF. Each attempt confirms OFF and a zero UDC
+        and attempted block/OFF. A restart attempt confirms OFF and a zero UDC
         request, sends one guarded reset (the driver re-checks RS232, OFF, zero
         setpoint and that 51950 is the only pending fault), confirms the fault
-        is gone and uses the normal guarded zero-setpoint enable. Power then
-        returns through the usual feedback loop, so its slew limit and the
-        power/voltage ceilings still apply. Attempts repeat without a count
-        limit, one per retry interval, until Output OFF or another fault.
+        is gone, uses the normal guarded zero-setpoint enable and then restores
+        the previous request.
         """
         if not self._manage_output:
             return False
-        faulted = bool(faults.count or faults.fault_number)
-        code = (faults.function_number, faults.fault_number)
-        approved = faulted and faults.count == 1 and code in self.auto_recovery_faults
-        label = f"{code[0]}/{code[1]:02d}"
-        now = self._monotonic()
-        plan = self._recovery
-        if plan is None:
-            if not approved:
-                return False
-            state = None
-            if self._interrupted is not None:
-                saved, when, reason = self._interrupted
-                same_event = reason.startswith(f"Generator fault {label}") or "stopped unexpectedly" in reason
-                if same_event and 0 <= now-when <= RECOVERY_LINK_SECONDS:
-                    state = saved
-            if state is None:
-                return self._reset_idle_fault(label, now)
-            plan = self._recovery = {"label": label, "state": state, "attempts": 0,
-                                     "next": now, "problem": "", "started": now}
-        elif faulted and not approved:
-            # Another fault is pending: the reset would clear it too. Manual review.
-            self._recovery = self._interrupted = None
-            self.recovery_note = f"Automatic recovery stopped by fault {label} (count {faults.count})"
-            self.output_interlock = f"Generator fault {label}; manual review and zero-setpoint enable required"
+        recovery, now = self.recovery, self._monotonic()
+        step = recovery.next_step(faults, now)
+        if step is Step.NONE:
             return False
-        self.output_interlock = self._pending_text()
-        if now < plan["next"]:
+        if step is Step.HAND_OVER:
+            self.output_interlock = f"Generator fault {recovery.label}; {MANUAL_REVIEW}"
             return False
-        plan["attempts"] += 1
-        plan["next"] = now + self.recovery_retry_seconds
+        if step is Step.RESET:
+            try:
+                self.generator.reset_cooling_fault(before_write=lambda: None)
+                recovery.idle_reset(cleared=self._fault_cleared())
+            except Exception:
+                pass  # the fault stays visible and is handled as before
+            return True
+        self.output_interlock = recovery.progress()
+        if step is Step.WAIT:
+            return False
         self._recovering = True
         try:
             self.generator.disable_output()
             self.generator.set_voltage_setpoint_percent(0)
-            if faulted:
+            if faults.count or faults.fault_number:
                 self.generator.reset_cooling_fault(before_write=lambda: None)
                 after = self.generator.read_fault_summary()
                 if after.count or after.fault_number:
                     raise ValueError(f"fault {after.function_number}/{after.fault_number:02d} still reported after reset")
             self.enable_output()
         except Exception as error:
-            plan["problem"] = f"last attempt failed: {error}"
-            self.output_interlock = self._pending_text()
+            if recovery.failed(error):
+                try:
+                    cleared = self._fault_cleared()
+                except Exception:
+                    cleared = False
+                self.output_interlock = f"{recovery.stop(now, cleared=cleared)}; {MANUAL_REVIEW}"
+            else:
+                self.output_interlock = recovery.progress()
             return True
         finally:
             self._recovering = False
-        state = plan["state"]
-        self.recovery_count += 1
-        self._recovery = self._interrupted = None
-        if state["active"]:
-            # Same request as before the trip; the loop raises voltage from zero.
-            self._working, self._target, self._slope = state["working"], state["target"], state["slope"]
-            self._ramping = self._working != self._target
-            self._active = True
-            self._last_time = None
-        self.recovery_note = (
-            f"Fault {plan['label']} reset and output restarted automatically "
-            f"(attempt {plan['attempts']}, {now-plan['started']:.1f} s after detection). "
-            + (f"Returning to {state['working']:.3f}% working power, target {state['target']:.3f}%."
-               if state["active"] else "No ramp was active."))
+        recovery.restarted(now, self._restore(recovery.saved))
         return True
+
+    def _fault_cleared(self):
+        after = self.generator.read_fault_summary()
+        return not (after.count or after.fault_number)
+
+    def _restore(self, state):
+        """Put the session's request back as it was just before the trip.
+
+        Output is ON at a zero request at this point. The working power, target
+        and slope return unchanged, and the last voltage request is written back
+        in one step (within the configured voltage ceiling) so heating resumes
+        at once instead of climbing at the feedback loop's 1 point per second.
+        """
+        if not state.active:
+            return "No ramp was active."
+        self._working, self._target, self._slope = state.working, state.target, state.slope
+        self._ramping = self._working != self._target
+        self._active = True
+        self._last_time = None
+        text = f"Working power {state.working:.3f}% and target {state.target:.3f}% restored"
+        if not state.request:
+            return text + "; no earlier voltage request was available, so feedback raises it."
+        request = min(state.request, self._voltage_ceiling())
+        try:
+            self.generator.set_voltage_setpoint_percent(request)
+        except Exception as error:
+            return text + f"; voltage request not written back ({error}), so feedback raises it."
+        return text + f"; UDC voltage request written back to {request:.3f}% in one step."
 
     def _check_faults(self, faults):
         """React before a subsequent feedback read can time out or hide a trip."""
@@ -438,7 +429,7 @@ class UdcGeneratorRuntime(GeneratorRuntime):
         deadline = (min(previous, started) if previous is not None else started) + 3
         faults = self.generator.read_fault_summary()
         self._check_faults(faults)
-        if (self._recovery is not None or faults.count or faults.fault_number) and self._auto_recover(faults):
+        if self._auto_recover(faults):
             # Reset/restart commands were sent: use a fresh reading and time base.
             faults = self.generator.read_fault_summary()
             self._check_faults(faults)
@@ -500,10 +491,9 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             elif abs(error) > D("0.01"):
                 step = max(-dt,min(dt,D(3)*error*dt))
                 request += step
-            # Quantized voltage ceiling is independent of requested power ceiling.
-            max_raw = int((self.maximum_voltage*self.generator.scale.maximum_raw/100).to_integral_value(rounding=ROUND_FLOOR))
-            request = max(D(0),min(self.generator.scale.raw_to_percent(max_raw),request))
-            if request == self.generator.scale.raw_to_percent(max_raw) and error > D("0.01"):
+            ceiling = self._voltage_ceiling()
+            request = max(D(0),min(ceiling,request))
+            if request == ceiling and error > D("0.01"):
                 note = "UDC voltage ceiling reached; requested power may not be attainable"
             if self.generator.scale.percent_to_raw(request) != nominal.raw:
                 def check_write():
@@ -541,6 +531,6 @@ class UdcGeneratorRuntime(GeneratorRuntime):
             pdc_acquired_at=pdc.received_at,nominal_acquired_at=nominal.received_at,
             power_basis="U_percent*I_percent/100", cooling_review_required=self._cooling_review,
             cooling_trip_id=self.cooling_trip_id, cooling_reset_review_id=self._reset_review_id,
-            recovery_count=self.recovery_count, recovery_note=self.recovery_note)
+            recovery_count=self.recovery.count, recovery_note=self.recovery.note)
         self._last_snapshot,self._last_received = snapshot,now
         return snapshot

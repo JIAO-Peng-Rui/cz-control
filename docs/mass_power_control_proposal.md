@@ -324,8 +324,8 @@ this requirement entry.
 
 2026-12-15 implementation: automatic reset and restart for a single pending
 519/50 only, approved by the persons in charge. The eligible-fault list, retry
-delay and recorded outcomes are implemented; the number of attempts is unlimited
-by the operator's decision. See the README, "Automatic recovery from 51950".
+delay, bounded attempts (15, 2 s apart, changed from unlimited on 2026-12-16)
+and recorded outcomes are implemented. See the README, "Automatic recovery from 51950".
 
 2026-12-02 implementation: the session-owned generator worker now checks faults
 before advancing ramps and cancels/latches on faults, lost feedback or unexpected

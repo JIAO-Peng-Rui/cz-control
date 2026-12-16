@@ -1121,17 +1121,29 @@ it automatically. On an unlocked session where this program had output on, and
 51950 is the only pending fault, the generator worker records the trip as before
 and then, without a prompt: confirms block/OFF and a zero UDC request, sends one
 guarded fault reset, confirms the fault is gone, runs the normal zero-setpoint
-enable, and resumes the previous working power and ramp. Voltage climbs back
-through the usual feedback loop (about 1 point per second at most) under the
-configured ceilings. If the fault is still reported, the attempt repeats every
-5 s with no limit on the number of attempts; **Output OFF** cancels it. If output
-was not on under this session, the fault is reset and output stays OFF. Any other
+enable, and then restores the session's request as it was just before the trip:
+the working power, target and slope, and the last UDC voltage request, which is
+written back in one step (never above the configured voltage ceiling) so
+heating resumes at once. The ramp continues from where it stopped; it does not
+skip ahead by the time lost. If that one write fails, output stays ON and the
+feedback loop raises the voltage instead. The generator checks its water flow when it receives a
+reset and keeps the fault while flow is too low, so a reset that clears marks a
+false alarm. If the fault is still reported, the attempt repeats every 2 s, up
+to 15 attempts (about 28 s). The first success ends the retries. After 15
+failures the program stops sending commands, leaves output OFF, shows "Check
+the cooling water" and waits for the fault to be cleared and for **Enable
+output…**; it does not restart on its own later. **Output OFF** cancels a
+recovery in progress. If output was not on under this session, the fault is
+reset (same 15-attempt limit) and output stays OFF. Any other
 fault code, more than one pending fault, lost feedback, an unexpected stop without
 the code, and read-only sessions behave as before, and the reviewed reset in the
 Tools menu remains available. Each recovery is written to the session log and to
 the recorded generator readings (`recovery_count`, `recovery_note`). Eligible codes
 are `AUTO_RECOVERY_FAULTS` in `src/cz_control/gui/udc_runtime.py`; an empty set
-switches the feature off. Tested with the simulated generator and an emulated
+switches the feature off. The attempt count and spacing are the
+`recovery_attempts` and `recovery_retry_seconds` arguments of
+`UdcGeneratorRuntime`. The rule itself is in
+`src/cz_control/gui/fault_recovery.py`, separate from the device commands. Tested with the simulated generator and an emulated
 serial link only, not on the physical generator.
 
 ## Translation-axis diagnostic
